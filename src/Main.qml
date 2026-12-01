@@ -20,6 +20,8 @@ ApplicationWindow {
     Material.roundedScale: theme.radius
 
     property bool helpVisible: false
+    property bool searchVisible: false
+    property int searchIndex: -1
     property bool paletteVisible: true
     property int leftTab: 1
     property string pendingPath: ""
@@ -111,6 +113,26 @@ ApplicationWindow {
         if (commit) doc.rename(id, editorText.text.trim())
         canvas.forceActiveFocus()
     }
+    function openSearch() {
+        if (doc.empty) return
+        searchVisible = true
+        searchField.forceActiveFocus()
+        searchField.selectAll()
+        canvas.search = searchField.text
+    }
+    function closeSearch() {
+        searchVisible = false
+        canvas.search = ""
+        searchIndex = -1
+        canvas.forceActiveFocus()
+    }
+    // Brings the next (or previous) hit into the middle of the view.
+    function nextHit(step) {
+        const hits = canvas.hits
+        if (hits.length === 0) return
+        searchIndex = ((searchIndex < 0 && step < 0 ? 0 : searchIndex) + step + hits.length) % hits.length
+        canvas.reveal(hits[searchIndex])
+    }
     function showChat() {
         sideVisible = true
         sideTab = 1
@@ -182,11 +204,13 @@ ApplicationWindow {
         onActivated: { if (win.sideVisible && win.sideTab === 0) win.sideVisible = false; else { win.sideVisible = true; win.sideTab = 0 } }
     }
     Shortcut { sequence: "Ctrl+K"; context: Qt.ApplicationShortcut; onActivated: win.showChat() }
+    Shortcut { sequences: [StandardKey.Find, "/"]; context: Qt.ApplicationShortcut; onActivated: win.openSearch() }
     Shortcut {
         sequence: "Escape"; context: Qt.ApplicationShortcut
         onActivated: {
             if (win.helpVisible) win.helpVisible = false
             else if (win.editingId !== "") win.finishEdit(false)
+            else if (win.searchVisible) win.closeSearch()
             else { canvas.cancel(); canvas.forceActiveFocus() }
         }
     }
@@ -277,6 +301,7 @@ ApplicationWindow {
                     }
                     Rectangle { width: 1; height: 20; color: ui.border; Layout.leftMargin: 6; Layout.rightMargin: 6 }
                     BarButton { text: qsTr("Auto layout"); tip: qsTr("Tidy up: arrange all shapes and flows automatically (Ctrl+L)"); enabled: !doc.empty; onClicked: doc.autoLayout() }
+                    BarButton { text: qsTr("Search"); tip: qsTr("Find elements by name, notes, data, label, or colour (Ctrl+F)"); enabled: !doc.empty; active: win.searchVisible; onClicked: win.searchVisible ? win.closeSearch() : win.openSearch() }
                     Item { Layout.fillWidth: true }
                     BarButton { visible: win.width >= 1100; text: "−"; tip: qsTr("Zoom out"); onClicked: canvas.zoomBy(0.8) }
                     BarButton {
@@ -539,6 +564,120 @@ ApplicationWindow {
                             }
                             PadButton { glyph: "→"; tip: qsTr("Connect to another element (C)"); onClicked: canvas.startConnect() }
                             PadButton { glyph: "✕"; tip: qsTr("Delete (Del)"); onClicked: doc.deleteSelection() }
+                        }
+                    }
+
+                    // Search: the hits stay bright, the rest of the diagram
+                    // steps back. Enter walks through the hits.
+                    Rectangle {
+                        id: searchBar
+                        visible: win.searchVisible
+                        z: 6
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.margins: 12
+                        width: Math.min(460, canvasArea.width - 24)
+                        height: 44
+                        radius: Math.min(6, theme.radius + 2)
+                        color: ui.field
+                        border.color: ui.pressed
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 6
+                            spacing: 4
+                            TextField {
+                                id: searchField
+                                objectName: "searchField"
+                                Layout.fillWidth: true
+                                Material.roundedScale: theme.radius
+                                background: null
+                                placeholderText: qsTr("Search the diagram")
+                                font.pixelSize: 14
+                                onTextChanged: { canvas.search = text; win.searchIndex = -1 }
+                                onAccepted: win.nextHit(1)
+                                Keys.onUpPressed: win.nextHit(-1)
+                                Keys.onDownPressed: win.nextHit(1)
+                            }
+                            Text {
+                                visible: searchField.text.trim() !== ""
+                                text: canvas.hits.length === 0 ? qsTr("Nothing found")
+                                    : win.searchIndex >= 0 ? qsTr("%1 of %2").arg(win.searchIndex + 1).arg(canvas.hits.length)
+                                    : qsTr("%n hit(s)", "", canvas.hits.length)
+                                color: canvas.hits.length === 0 ? ui.muted : ui.soft
+                                font.pixelSize: 12
+                            }
+                            BarButton { implicitWidth: 26; text: "↑"; tip: qsTr("Previous hit"); enabled: canvas.hits.length > 0; onClicked: win.nextHit(-1) }
+                            BarButton { implicitWidth: 26; text: "↓"; tip: qsTr("Next hit (Enter)"); enabled: canvas.hits.length > 0; onClicked: win.nextHit(1) }
+                            BarButton { implicitWidth: 26; text: "✕"; tip: qsTr("Close the search (Esc)"); onClicked: win.closeSearch() }
+                        }
+                    }
+
+                    // What is written down about the element under the pointer.
+                    Rectangle {
+                        id: detailsCard
+                        property var shown: ({})
+                        readonly property var hovered: canvas.hoverDetails
+                        onHoveredChanged: {
+                            if (hovered.notes === undefined) { detailsTimer.stop(); visible = false }
+                            else if (!visible) detailsTimer.restart()
+                        }
+                        Timer { id: detailsTimer; interval: 350; onTriggered: { detailsCard.shown = detailsCard.hovered; detailsCard.visible = detailsCard.shown.notes !== undefined } }
+                        visible: false
+                        z: 5
+                        width: Math.min(340, canvasArea.width - 20)
+                        height: detailsColumn.height + 20
+                        x: Math.max(8, Math.min(canvasArea.width - width - 8, (shown.x || 0) + 16))
+                        y: (shown.y || 0) + 20 + height > canvasArea.height ? Math.max(8, (shown.y || 0) - height - 12) : (shown.y || 0) + 20
+                        radius: Math.min(6, theme.radius + 2)
+                        color: ui.field
+                        border.color: ui.pressed
+                        Column {
+                            id: detailsColumn
+                            x: 12
+                            y: 10
+                            width: parent.width - 24
+                            spacing: 6
+                            Flow {
+                                width: parent.width
+                                visible: (detailsCard.shown.labels || []).length > 0
+                                spacing: 5
+                                Repeater {
+                                    model: detailsCard.shown.labels || []
+                                    LabelPill { required property string modelData; text: modelData }
+                                }
+                            }
+                            Text {
+                                width: parent.width
+                                visible: (detailsCard.shown.notes || "") !== ""
+                                text: detailsCard.shown.notes || ""
+                                textFormat: Text.MarkdownText
+                                color: ui.text
+                                font.pixelSize: 13
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 14
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                visible: (detailsCard.shown.data || "") !== ""
+                                text: qsTr("Data")
+                                color: ui.muted
+                                font.pixelSize: 11
+                                font.capitalization: Font.AllUppercase
+                                font.letterSpacing: 0.6
+                            }
+                            Text {
+                                width: parent.width
+                                visible: (detailsCard.shown.data || "") !== ""
+                                text: detailsCard.shown.data || ""
+                                textFormat: Text.PlainText
+                                color: ui.soft
+                                font.family: "monospace"
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 12
+                                elide: Text.ElideRight
+                            }
                         }
                     }
 

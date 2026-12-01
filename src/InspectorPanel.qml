@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QtQuick.Dialogs
 
 // What is selected, and what can be changed about it. With nothing
 // selected it describes the diagram and lists what a reviewer would flag.
@@ -13,11 +14,18 @@ Item {
     property string boundId: ""
 
     function load() {
-        if (nameField.activeFocus && boundId !== "" && boundId !== (sel.id || ""))
-            doc.rename(boundId, nameField.text)
+        // What was being typed belongs to the element it was typed for.
+        if (boundId !== "" && boundId !== (sel.id || "")) {
+            if (nameField.activeFocus) doc.rename(boundId, nameField.text)
+            if (notesField.activeFocus) doc.setProp(boundId, "notes", notesField.text)
+            if (dataField.activeFocus) doc.setProp(boundId, "data", dataField.text)
+            labelField.text = ""
+        }
         boundId = sel.id || ""
         if (!nameField.activeFocus || nameField.text === "")
             nameField.text = sel.name || ""
+        if (!notesField.activeFocus) notesField.text = sel.notes || ""
+        if (!dataField.activeFocus) dataField.text = sel.data || ""
     }
     Connections {
         target: doc
@@ -32,6 +40,159 @@ Item {
         font.letterSpacing: 0.6
         topPadding: 6
     }
+    property bool editingColors: false
+
+    ColorDialog {
+        id: colorDialog
+        property string colorId: ""
+        title: qsTr("Choose a colour")
+        onAccepted: {
+            if (colorId === "") doc.addColor(qsTr("New colour"), selectedColor.toString())
+            else doc.changeColor(colorId, "", selectedColor.toString())
+        }
+    }
+
+    // The colours of the palette as dots; a click colours the selection.
+    component Swatches: Flow {
+        id: swatches
+        Layout.fillWidth: true
+        spacing: 6
+        Rectangle {
+            width: 24; height: 24; radius: 12
+            color: "transparent"
+            border.width: (root.sel.color || "") === "" && root.sel.count === 1 ? 2 : 1
+            border.color: (root.sel.color || "") === "" && root.sel.count === 1 ? ui.text : ui.muted
+            Rectangle { anchors.centerIn: parent; width: 16; height: 1.5; rotation: -45; color: ui.muted }
+            MouseArea {
+                id: noneArea
+                anchors.fill: parent
+                hoverEnabled: true
+                onClicked: doc.colorSelection("")
+            }
+            ToolTip.visible: noneArea.containsMouse
+            ToolTip.delay: 400
+            ToolTip.text: qsTr("The usual colour")
+        }
+        Repeater {
+            model: doc.colors
+            Rectangle {
+                id: dot
+                required property var modelData
+                readonly property bool current: root.sel.color === modelData.id
+                width: 24; height: 24; radius: 12
+                color: modelData.color
+                border.width: current ? 2 : 0
+                border.color: ui.text
+                Rectangle {
+                    visible: dot.current
+                    anchors.centerIn: parent
+                    width: 18; height: 18; radius: 9
+                    color: "transparent"
+                    border.width: 2
+                    border.color: ui.panel
+                }
+                MouseArea {
+                    id: dotArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: doc.colorSelection(dot.current ? "" : dot.modelData.id)
+                }
+                ToolTip.visible: dotArea.containsMouse
+                ToolTip.delay: 400
+                ToolTip.text: modelData.name
+            }
+        }
+        BarButton {
+            implicitHeight: 24
+            text: root.editingColors ? qsTr("Done") : qsTr("Edit…")
+            tip: qsTr("Add, rename, change, or delete the colours of the palette")
+            onClicked: root.editingColors = !root.editingColors
+        }
+    }
+
+    // The palette itself: one row per colour, and a row to add one.
+    component PaletteEditor: ColumnLayout {
+        Layout.fillWidth: true
+        spacing: 4
+        Repeater {
+            model: doc.colors
+            RowLayout {
+                id: entry
+                required property var modelData
+                Layout.fillWidth: true
+                spacing: 6
+                Rectangle {
+                    width: 24; height: 24; radius: 12
+                    color: entry.modelData.color
+                    MouseArea {
+                        id: pickArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: {
+                            colorDialog.colorId = entry.modelData.id
+                            colorDialog.selectedColor = entry.modelData.color
+                            colorDialog.open()
+                        }
+                    }
+                    ToolTip.visible: pickArea.containsMouse
+                    ToolTip.delay: 400
+                    ToolTip.text: qsTr("Choose another colour")
+                }
+                TextField {
+                    Layout.fillWidth: true
+                    Material.roundedScale: theme.radius
+                    Material.containerStyle: Material.Filled
+                    topPadding: 4; bottomPadding: 4
+                    implicitHeight: 30
+                    text: entry.modelData.name
+                    font.pixelSize: 13
+                    onEditingFinished: doc.changeColor(entry.modelData.id, text, "")
+                }
+                TextField {
+                    Layout.preferredWidth: 84
+                    Material.roundedScale: theme.radius
+                    Material.containerStyle: Material.Filled
+                    topPadding: 4; bottomPadding: 4
+                    leftPadding: 8; rightPadding: 6
+                    implicitHeight: 30
+                    text: entry.modelData.color
+                    font.family: "monospace"
+                    font.pixelSize: 12
+                    onEditingFinished: {
+                        doc.changeColor(entry.modelData.id, "", text.charAt(0) === "#" ? text : "#" + text)
+                        text = Qt.binding(() => entry.modelData.color)
+                    }
+                }
+                BarButton {
+                    implicitWidth: 26
+                    text: "✕"
+                    tip: {
+                        doc.revision
+                        const used = doc.colorUse(entry.modelData.id)
+                        return used === 0 ? qsTr("Delete this colour")
+                                          : qsTr("Delete this colour; %n element(s) using it go back to the usual colour", "", used)
+                    }
+                    onClicked: doc.removeColor(entry.modelData.id)
+                }
+            }
+        }
+        BarButton {
+            text: qsTr("+ Add a colour…")
+            onClicked: {
+                colorDialog.colorId = ""
+                colorDialog.selectedColor = "#3D8BE8"
+                colorDialog.open()
+            }
+        }
+        Text {
+            Layout.fillWidth: true
+            text: qsTr("In a project, all its diagrams share this palette; otherwise it is saved with the diagram. Click a dot to change its colour.")
+            color: ui.faint
+            font.pixelSize: 11
+            wrapMode: Text.Wrap
+        }
+    }
+
     component Choice: ComboBox {
         Layout.fillWidth: true
         Material.roundedScale: theme.radius
@@ -93,6 +254,8 @@ Item {
                         }
                     }
                 }
+                Caption { text: qsTr("Colours"); topPadding: 12 }
+                PaletteEditor {}
                 Caption { text: qsTr("Findings"); topPadding: 12 }
                 Text {
                     visible: doc.stats.issues === 0
@@ -136,6 +299,14 @@ Item {
                 color: ui.soft
                 font.pixelSize: 14
                 topPadding: 8
+            }
+            ColumnLayout {
+                visible: root.sel.count > 1
+                Layout.fillWidth: true
+                spacing: 6
+                Caption { text: qsTr("Colour") }
+                Swatches {}
+                PaletteEditor { visible: root.editingColors }
             }
 
             // One element or one flow.
@@ -245,6 +416,101 @@ Item {
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
                     topPadding: 6
+                }
+
+                Caption { text: qsTr("Paper"); visible: stickerBox.visible }
+                Choice {
+                    id: stickerBox
+                    visible: (root.sel.sticker || "") !== ""
+                    model: [
+                        { label: qsTr("Yellow"), value: "yellow" },
+                        { label: qsTr("Green"), value: "green" },
+                        { label: qsTr("Blue"), value: "blue" },
+                        { label: qsTr("Pink"), value: "pink" },
+                        { label: qsTr("Orange"), value: "orange" }
+                    ]
+                    currentIndex: { model; return Math.max(0, indexOfValue(root.sel.sticker || "yellow")) }
+                    onActivated: doc.setProp(root.sel.id, "sticker", currentValue)
+                }
+
+                Caption { text: qsTr("Colour"); topPadding: 14 }
+                Swatches {}
+                PaletteEditor { visible: root.editingColors }
+
+                Caption { text: qsTr("Labels"); topPadding: 14 }
+                Flow {
+                    Layout.fillWidth: true
+                    visible: (root.sel.labels || []).length > 0
+                    spacing: 5
+                    Repeater {
+                        model: root.sel.labels || []
+                        LabelPill {
+                            required property string modelData
+                            text: modelData
+                            removable: true
+                            onRemoved: doc.removeLabel(root.sel.id, modelData)
+                        }
+                    }
+                }
+                TextField {
+                    id: labelField
+                    Layout.fillWidth: true
+                    Material.roundedScale: theme.radius
+                    placeholderText: qsTr("Add a label, then Enter")
+                    font.pixelSize: 13
+                    onAccepted: { if (root.boundId !== "") doc.addLabel(root.boundId, text); text = "" }
+                }
+                Flow {
+                    id: offers
+                    readonly property var list: doc.knownLabels.filter(l => (root.sel.labels || []).indexOf(l) < 0).slice(0, 10)
+                    Layout.fillWidth: true
+                    visible: list.length > 0
+                    spacing: 5
+                    Repeater {
+                        model: offers.list
+                        LabelPill {
+                            required property string modelData
+                            text: modelData
+                            suggested: true
+                            onClicked: doc.addLabel(root.sel.id, modelData)
+                        }
+                    }
+                }
+
+                Caption { text: qsTr("Notes"); topPadding: 14 }
+                TextArea {
+                    id: notesField
+                    Layout.fillWidth: true
+                    Layout.minimumHeight: 96
+                    Material.roundedScale: theme.radius
+                    wrapMode: TextEdit.Wrap
+                    font.pixelSize: 13
+                    onEditingFinished: if (root.boundId !== "") doc.setProp(root.boundId, "notes", text)
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("Free text in Markdown: background, rules, open questions.")
+                    color: ui.faint
+                    font.pixelSize: 11
+                    wrapMode: Text.Wrap
+                }
+                Caption { text: qsTr("Data") }
+                TextArea {
+                    id: dataField
+                    Layout.fillWidth: true
+                    Layout.minimumHeight: 72
+                    Material.roundedScale: theme.radius
+                    wrapMode: TextEdit.Wrap
+                    font.family: "monospace"
+                    font.pixelSize: 12
+                    onEditingFinished: if (root.boundId !== "") doc.setProp(root.boundId, "data", text)
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("The data used or produced here, one field per line, for example: orderId: string - the shop's order number")
+                    color: ui.faint
+                    font.pixelSize: 11
+                    wrapMode: Text.Wrap
                 }
 
                 Caption { text: qsTr("Details"); topPadding: 14 }

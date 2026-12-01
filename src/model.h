@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QJsonObject>
 #include <QPointF>
 #include <QRectF>
@@ -48,7 +49,17 @@ bool isContainer(const QString &type);   // pools and lanes
 bool isArtifact(const QString &type);    // annotations, groups, data
 bool isAuxEdge(const QString &type);     // edges that do not order the flow
 bool labelOutside(const QString &type);  // the name sits below the shape
-bool isDecision(const QString &type);    // diamonds and connector circles
+bool isDecision(const QString &type);
+// A sticky note is a text annotation with a colour, so it survives in a
+// BPMN file; "bpmn:sticker" is only the name it is created under.
+void normalize(QString &type, QVariantMap &props);
+bool isSticker(const QString &type, const QVariantMap &props);
+// Notes, a data description, or labels are stored with the element.
+bool hasDetails(const QVariantMap &props);
+// Labels arrive as a list or as one comma-separated text; this is the
+// tidy list either way: trimmed, without empties or repeats.
+QStringList labels(const QVariant &value);
+QStringList labelsOf(const QVariantMap &props);    // diamonds and connector circles
 QString edgeTypeFor(const QString &sourceType, const QString &targetType, bool samePool);
 }
 
@@ -75,6 +86,21 @@ struct Diagram {
     void removeEdge(const QString &id);
     QRectF bounds() const;
     bool hasNonBpmn() const;
+
+    // The palette: colours with a name, which elements refer to by id
+    // (`color` in their props). A diagram that never touched its palette
+    // offers a starter set.
+    QVariantList colors() const;
+    void setColors(const QVariantList &colors);
+    bool usesColors() const;
+    // The colour an element is drawn in; invalid means the usual one.
+    QColor colorOf(const QVariantMap &props) const;
+    QString colorName(const QVariantMap &props) const;
+    // The id of a palette colour given its id or its name; empty if unknown.
+    QString colorId(const QString &idOrName) const;
+    // Elements and flows that match every word of the query, in their
+    // name, type, notes, data, labels, or the name of their colour.
+    QStringList find(const QString &query) const;
 
     QJsonObject toJson() const;
     static Diagram fromJson(const QJsonObject &object);

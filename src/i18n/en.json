@@ -14,5 +14,13 @@
   "%n file(s) added to the project": {
     "one": "%n file added to the project",
     "other": "%n files added to the project"
+  },
+  "Delete this colour; %n element(s) using it go back to the usual colour": {
+    "one": "Delete this colour; %n element using it goes back to the usual colour",
+    "other": "Delete this colour; %n elements using it go back to the usual colour"
+  },
+  "%n hit(s)": {
+    "one": "%n hit",
+    "other": "%n hits"
   }
 }

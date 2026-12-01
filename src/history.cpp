@@ -5,6 +5,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSaveFile>
 #include <QLocale>
 #include <QStandardPaths>
 #include <QVariantMap>
@@ -76,6 +79,51 @@ QVariantList versions(const QString &file) {
                            {"time", when.toString(Qt::ISODate)}};
     }
     return out;
+}
+
+}
+
+namespace Palette {
+
+static QString fileIn(const QString &folder) { return folder + "/.swimlane/palette.json"; }
+
+QString home(const QString &file) {
+    if (file.isEmpty())
+        return g_project;
+    const QString path = QFileInfo(file).absoluteFilePath();
+    if (!g_project.isEmpty() && path.startsWith(g_project + "/"))
+        return g_project;
+    QDir dir = QFileInfo(path).absoluteDir();
+    for (int up = 0; up < 12; ++up) {
+        if (QFile::exists(fileIn(dir.absolutePath())))
+            return dir.absolutePath();
+        if (!dir.cdUp())
+            break;
+    }
+    return {};
+}
+
+bool read(const QString &folder, QVariantList *colors) {
+    if (folder.isEmpty())
+        return false;
+    QFile file(fileIn(folder));
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isArray())
+        return false;
+    if (colors) *colors = doc.array().toVariantList();
+    return true;
+}
+
+bool write(const QString &folder, const QVariantList &colors) {
+    if (folder.isEmpty() || !QDir(folder).mkpath(".swimlane"))
+        return false;
+    QSaveFile file(fileIn(folder));
+    if (!file.open(QIODevice::WriteOnly))
+        return false;
+    file.write(QJsonDocument(QJsonArray::fromVariantList(colors)).toJson());
+    return file.commit();
 }
 
 }

@@ -33,7 +33,14 @@ Every command takes `--json`, exits 0 or 1, and prints errors on stderr.
 2. Leave out coordinates; new elements are placed automatically. Add
    `{"op":"layout"}` when adding pools or lanes, more than three elements, or
    when restructuring.
-3. `apply`, then `check`. Render with `export` and look at the result when
+3. Every element and flow takes the props `notes` (free Markdown) and `data`
+   (the data it uses or produces, one field per line); `describe` returns
+   them. `bpmn:sticker` adds a sticky note whose name is its text.
+   They also take `labels` (a list of short tags) and `color` (the id or
+   name of a palette colour; `describe --json` lists the palette as
+   `colors`). `{"op":"color","name":"Urgent","value":"#E5534B"}` adds a
+   colour to the palette, `"remove":true` deletes one.
+4. `apply`, then `check`. Render with `export` and look at the result when
    the picture matters.
 
 A new diagram, start to finish:

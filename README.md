@@ -18,6 +18,9 @@ or GitHub Copilot in a side panel.
 - **Projects:** a folder holds your diagrams together with notes, images, and
   other files, and the assistant reads them when it answers.
 - **Versions:** every save keeps a copy you can bring back.
+- **More than boxes:** Markdown notes, a data description, labels, and a
+  colour on any element, sticky notes on the diagram, and a search that
+  highlights what it finds.
 - **Scriptable:** every file operation also exists as a command without a
   window, so agents and scripts can read, check, change, and render diagrams.
 
@@ -99,12 +102,74 @@ step: `Ctrl+Z` brings back what you had, and the file itself only changes
 when you save. The newest 60 copies per diagram are kept.
 
 Inside a project the copies live in its hidden `.swimlane/versions` folder
-and travel with the project (add `.swimlane/` to `.gitignore` if git already
-is your history). For a diagram outside a project they go to
+and travel with the project (add `.swimlane/versions/` to `.gitignore` if git
+already is your history; `.swimlane/palette.json` is worth keeping). For a diagram outside a project they go to
 `~/.local/share/swimlane/versions`.
 
 Only diagrams are versioned. Notes and other files are edited in other apps,
 and Swimlane keeps no copies of those.
+
+## Notes, data, and sticky notes
+
+Select any shape, pool, lane, or flow, and the properties show two more
+fields:
+
+- **Notes**: free text in Markdown, for background, rules, and open
+  questions.
+- **Data**: the data used or produced there, one field per line, for example
+  `orderId: string - the shop's order number`.
+
+An element that has either carries a small round mark in the accent colour:
+on its top right corner, in the name strip of a pool or lane, or halfway
+along a flow. Rest the pointer on the element to read what is stored. The
+mark is part of the drawing, so it also appears in exports.
+
+A **sticky note** (in the palette under Data & artifacts) is a coloured note
+placed on the diagram itself, for remarks to the reader. Double-click to
+write on it, drag a corner to resize it, and pick one of five colours in the
+properties.
+
+All of this is saved in the BPMN file. Notes become the element's standard
+`documentation`, which other BPMN tools show as well. The data description
+is a second `documentation` with its own format, and a sticky note is a text
+annotation with a colour attribute, so another tool shows it as a plain
+annotation. The assistant reads notes and data with the diagram and can
+write them.
+
+## Colours, labels, and search
+
+**Colours.** Select one or more shapes or flows and click a dot under
+**Colour** in the properties; the crossed-out dot takes the colour off again.
+The dots are the palette. **Edit…** (or the properties of the diagram
+itself, with nothing selected) lets you add colours, rename them, change
+them, and delete them. Elements point at a palette colour rather than
+carrying one of their own, so changing a colour changes everything that uses
+it, and deleting a colour returns those elements to their usual look. A
+palette starts with seven colours.
+
+A project has one palette for all its diagrams, kept in
+`.swimlane/palette.json`. A change shows in the open diagram at once and in
+the others when they are next opened; a colour deleted in one diagram is
+gone from all of them. The first diagram in which you use a colour gives the
+project its palette. Each diagram also carries a copy in its own file, so it
+keeps its colours when it leaves the project. A diagram outside a project
+has just that copy.
+
+**Labels.** Short tags such as `manual` or `GDPR`, shown as pills in the
+properties and in the hover card. Type one and press Enter; labels already
+used elsewhere in the diagram are offered below the field. An element with
+labels carries the same round mark as one with notes.
+
+**Search.** `Ctrl+F` or `/` opens the search. Elements and flows that match
+stay bright with a glow behind them, everything else fades. Every word you
+type has to appear in the name, the kind of element, the notes, the data,
+a label, or the name of the colour, so `manual` or `red` find what you
+tagged or coloured. `Enter` and the arrow keys walk through the hits, `Esc`
+ends the search.
+
+In a BPMN file the colour and labels are attributes in Swimlane's own
+namespace (`swim:color`, `swim:labels`, and `swim:palette` on the root),
+which other BPMN tools ignore: there the diagram appears uncoloured.
 
 ## Flows and connection points
 
@@ -179,6 +244,7 @@ only what the chosen service may see.
 | `Ctrl+C` / `Ctrl+V` | Copy / paste |
 | `Ctrl+A` | Select everything |
 | `Ctrl+K` | Ask the assistant |
+| `Ctrl+F` or `/` | Search the diagram |
 | `I` / `P` | Properties / shapes |
 | `L` | Light or dark mode |
 | `Esc` | Cancel |

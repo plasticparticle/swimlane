@@ -4,6 +4,7 @@
         <file alias="BarButton.qml">BarButton.qml</file>
         <file alias="PalettePanel.qml">PalettePanel.qml</file>
         <file alias="ProjectPanel.qml">ProjectPanel.qml</file>
+        <file alias="LabelPill.qml">LabelPill.qml</file>
         <file alias="InspectorPanel.qml">InspectorPanel.qml</file>
         <file alias="ChatPanel.qml">ChatPanel.qml</file>
         <file alias="HelpOverlay.qml">HelpOverlay.qml</file>

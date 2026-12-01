@@ -53,6 +53,12 @@ void Document::say(const QString &message) {
 
 void Document::push() {
     m_undo << m_diagram;
+    // The snapshot takes its own copy right away. Callers often hold a
+    // pointer to an element from before this call and write through it
+    // afterwards; with the lists still shared, that would change the
+    // snapshot too and undo would restore nothing.
+    m_undo.last().nodes.detach();
+    m_undo.last().edges.detach();
     if (m_undo.size() > 200)
         m_undo.removeFirst();
     m_redo.clear();
@@ -61,7 +67,35 @@ void Document::push() {
 void Document::touch() {
     m_dirty = true;
     ++m_revision;
+    sharePalette();
     emit changed();
+}
+
+// A change to the palette goes to the project right away, so the project's
+// other diagrams have it the next time they are opened.
+void Document::sharePalette() {
+    const QString home = Palette::home(m_path);
+    if (home.isEmpty() || !m_diagram.meta.contains("colors"))
+        return;
+    QVariantList shared;
+    if (!Palette::read(home, &shared) || shared != m_diagram.colors())
+        Palette::write(home, m_diagram.colors());
+}
+
+void Document::projectChanged() {
+    // A project was opened around the diagram: its palette takes over, or,
+    // if it has none yet, this diagram's becomes the project's.
+    QVariantList shared;
+    if (Palette::read(Palette::home(m_path), &shared)) {
+        if (shared != m_diagram.meta.value("colors").toList() || !m_diagram.meta.contains("colors")) {
+            m_diagram.setColors(shared);
+            ++m_revision;
+            emit changed();
+        }
+    } else {
+        sharePalette();
+    }
+    emit versionsChanged();
 }
 
 void Document::restore(const Diagram &diagram) {
@@ -104,6 +138,7 @@ bool Document::open(const QString &path) {
     m_selection.clear();
     m_dirty = false;
     ++m_revision;
+    sharePalette();
     emit changed();
     emit selectionChanged();
     emit loaded();
@@ -120,6 +155,9 @@ bool Document::openUrl(const QUrl &url) {
 void Document::newDiagram() {
     m_diagram = Diagram();
     m_path.clear();
+    QVariantList shared;
+    if (Palette::read(Palette::home(QString()), &shared))
+        m_diagram.setColors(shared);
     m_undo.clear();
     m_redo.clear();
     m_selection.clear();
@@ -169,6 +207,8 @@ bool Document::restoreVersion(const QString &id) {
         return false;
     }
     earlier.meta.remove("redrawn");
+    // An old version brings back the diagram, not an old palette.
+    if (m_diagram.meta.contains("colors")) earlier.setColors(m_diagram.colors());
     push();
     m_diagram = earlier;
     m_selection.clear();
@@ -228,9 +268,15 @@ QVariantMap Document::selected() const {
     if (const Node *n = m_diagram.node(id)) {
         info["kind"] = "node";
         info["id"] = n->id;
-        info["type"] = n->type;
-        info["typeLabel"] = Types::label(n->type);
+        const bool sticker = Types::isSticker(n->type, n->props);
+        info["type"] = sticker ? QString("bpmn:sticker") : n->type;
+        info["typeLabel"] = Types::label(sticker ? QString("bpmn:sticker") : n->type);
         info["name"] = n->name;
+        info["sticker"] = n->props.value("sticker").toString();
+        info["color"] = m_diagram.colorOf(n->props).isValid() ? n->props.value("color").toString() : QString();
+        info["labels"] = Types::labelsOf(n->props);
+        info["notes"] = n->props.value("notes").toString();
+        info["data"] = n->props.value("data").toString();
         info["isEvent"] = Types::isEvent(n->type);
         info["isActivity"] = Types::isActivity(n->type);
         info["canInterrupt"] = n->type == "bpmn:boundaryEvent" || n->type == "bpmn:startEvent";
@@ -248,6 +294,10 @@ QVariantMap Document::selected() const {
         info["type"] = e->type;
         info["typeLabel"] = Types::label(e->type);
         info["name"] = e->name;
+        info["color"] = m_diagram.colorOf(e->props).isValid() ? e->props.value("color").toString() : QString();
+        info["labels"] = Types::labelsOf(e->props);
+        info["notes"] = e->props.value("notes").toString();
+        info["data"] = e->props.value("data").toString();
         info["isSequenceFlow"] = e->type == "bpmn:sequenceFlow";
         info["default"] = e->props.value("default").toBool();
         info["conditional"] = e->props.value("conditional").toBool();
@@ -409,6 +459,7 @@ QString Document::addNode(const QString &type, double x, double y) {
     Node n;
     n.id = m_diagram.freshId(idPrefix(type));
     n.type = type;
+    Types::normalize(n.type, n.props);
     n.rect = QRectF(0, 0, info->w, info->h);
     // Whole pixels on a 10 px grid, so new shapes line up with each other.
     n.rect.moveCenter(QPointF(std::round(x / 10) * 10, std::round(y / 10) * 10));
@@ -488,8 +539,9 @@ void Document::setType(const QString &id, const QString &type) {
     const TypeInfo *info = Types::info(type);
     if (!info)
         return;
-    if (Node *n = m_diagram.node(id); n && !info->edge && n->type != type) {
+    if (Node *n = m_diagram.node(id); n && !info->edge && (n->type != type || n->props.contains("sticker"))) {
         push();
+        n->props.remove("sticker");
         const TypeInfo *old = Types::info(n->type);
         if (old && (old->w != info->w || old->h != info->h) && n->rect.size() == QSizeF(old->w, old->h)) {
             const QPointF c = n->rect.center();
@@ -497,6 +549,7 @@ void Document::setType(const QString &id, const QString &type) {
             n->rect.moveCenter(c);
         }
         n->type = type;
+        Types::normalize(n->type, n->props);
         for (auto &e : m_diagram.edges)
             if (e.source == id || e.target == id)
                 Layout::routeEdge(m_diagram, e);
@@ -509,11 +562,18 @@ void Document::setType(const QString &id, const QString &type) {
     }
 }
 
-void Document::setProp(const QString &id, const QString &key, const QVariant &value) {
+void Document::setProp(const QString &id, const QString &key, const QVariant &given) {
     QVariantMap *props = nullptr;
     if (Node *n = m_diagram.node(id)) props = &n->props;
     else if (Edge *e = m_diagram.edge(id)) props = &e->props;
-    if (!props || key.startsWith('_') || props->value(key) == value)
+    if (!props || key.startsWith('_'))
+        return;
+    QVariant value = given;
+    if (key == "labels") {
+        const QStringList labels = Types::labels(given);
+        value = labels.isEmpty() ? QVariant() : QVariant(labels);
+    }
+    if (props->value(key) == value)
         return;
     const bool unset = !value.isValid() || (value.typeId() == QMetaType::QString && value.toString().isEmpty());
     if (unset && !props->contains(key))
@@ -528,6 +588,121 @@ void Document::setProp(const QString &id, const QString &key, const QVariant &va
                 if (e.source == own->source && e.id != id)
                     e.props.remove("default");
     touch();
+}
+
+QString Document::addColor(const QString &name, const QString &color) {
+    if (!QColor::isValidColorName(color))
+        return {};
+    QVariantList list = m_diagram.colors();
+    QString id;
+    for (int i = 1; id.isEmpty() || !m_diagram.colorId(id).isEmpty(); ++i)
+        id = QString("c%1").arg(i);
+    push();
+    list << QVariantMap{{"id", id}, {"name", name.simplified().isEmpty() ? QColor(color).name() : name.simplified()},
+                        {"color", QColor(color).name()}};
+    m_diagram.setColors(list);
+    touch();
+    return id;
+}
+
+void Document::changeColor(const QString &id, const QString &name, const QString &color) {
+    QVariantList list = m_diagram.colors();
+    for (auto &v : list) {
+        QVariantMap entry = v.toMap();
+        if (entry.value("id").toString() != id)
+            continue;
+        const QString newName = name.simplified().isEmpty() ? entry.value("name").toString() : name.simplified();
+        const QString newColor = QColor::isValidColorName(color) ? QColor(color).name() : entry.value("color").toString();
+        if (newName == entry.value("name").toString() && newColor == entry.value("color").toString())
+            return;
+        push();
+        entry["name"] = newName;
+        entry["color"] = newColor;
+        v = entry;
+        m_diagram.setColors(list);
+        touch();
+        return;
+    }
+}
+
+int Document::colorUse(const QString &id) const {
+    int used = 0;
+    for (const auto &n : m_diagram.nodes) used += n.props.value("color").toString() == id;
+    for (const auto &e : m_diagram.edges) used += e.props.value("color").toString() == id;
+    return used;
+}
+
+void Document::removeColor(const QString &id) {
+    QVariantList list = m_diagram.colors();
+    for (int i = 0; i < list.size(); ++i) {
+        if (list[i].toMap().value("id").toString() != id)
+            continue;
+        push();
+        list.removeAt(i);
+        m_diagram.setColors(list);
+        for (auto &n : m_diagram.nodes) if (n.props.value("color").toString() == id) n.props.remove("color");
+        for (auto &e : m_diagram.edges) if (e.props.value("color").toString() == id) e.props.remove("color");
+        touch();
+        return;
+    }
+}
+
+void Document::colorSelection(const QString &colorId) {
+    if (!colorId.isEmpty() && m_diagram.colorId(colorId) != colorId)
+        return;
+    bool pushed = false;
+    auto apply = [&](QVariantMap &props) {
+        if (props.value("color").toString() == colorId)
+            return;
+        if (colorId.isEmpty()) props.remove("color");
+        else props["color"] = colorId;
+    };
+    for (const QString &id : m_selection) {
+        const Node *n = m_diagram.node(id);
+        const Edge *e = n ? nullptr : m_diagram.edge(id);
+        const QVariantMap *props = n ? &n->props : e ? &e->props : nullptr;
+        if (!props || props->value("color").toString() == colorId)
+            continue;
+        // The snapshot is taken before any pointer into the diagram is
+        // written through.
+        if (!pushed) { push(); pushed = true; }
+        if (Node *node = m_diagram.node(id)) apply(node->props);
+        else if (Edge *edge = m_diagram.edge(id)) apply(edge->props);
+    }
+    if (!pushed)
+        return;
+    // From the first use on, the palette is part of the file.
+    m_diagram.setColors(m_diagram.colors());
+    touch();
+}
+
+void Document::addLabel(const QString &id, const QString &label) {
+    const Node *n = m_diagram.node(id);
+    const Edge *e = n ? nullptr : m_diagram.edge(id);
+    if (!n && !e)
+        return;
+    QStringList labels = Types::labelsOf(n ? n->props : e->props);
+    labels << Types::labels(label);
+    setProp(id, "labels", labels);
+}
+
+void Document::removeLabel(const QString &id, const QString &label) {
+    const Node *n = m_diagram.node(id);
+    const Edge *e = n ? nullptr : m_diagram.edge(id);
+    if (!n && !e)
+        return;
+    QStringList labels = Types::labelsOf(n ? n->props : e->props);
+    labels.removeAll(label);
+    setProp(id, "labels", labels);
+}
+
+QStringList Document::knownLabels() const {
+    QStringList all;
+    for (const auto &n : m_diagram.nodes) all << Types::labelsOf(n.props);
+    for (const auto &e : m_diagram.edges) all << Types::labelsOf(e.props);
+    all = Types::labels(all);
+    all.sort(Qt::CaseInsensitive);
+    return all;
 }
 
 void Document::setDiagramName(const QString &name) {

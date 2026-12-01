@@ -620,6 +620,238 @@ private slots:
         project.close();
     }
 
+    void notesDataAndStickersSurviveABpmnFile()
+    {
+        Diagram d = bare();
+        Node *task = nullptr;
+        for (auto &n : d.nodes)
+            if (Types::isActivity(n.type)) { task = &n; break; }
+        QVERIFY(task);
+        const QString taskId = task->id;
+        task->props["notes"] = "Needs **two** approvals.\n\n- over 300 EUR\n- <urgent> & more";
+        task->props["data"] = "orderId: string - the order number\namount: decimal";
+        QVERIFY(!d.edges.isEmpty());
+        const QString flowId = d.edges.first().id;
+        d.edges.first().props["notes"] = "Only on weekdays.";
+        const Ops::Result added = Ops::apply(d, QJsonArray{QJsonObject{{"op", "add"}, {"id", "Sticky"}, {"type", "bpmn:sticker"},
+                                                                       {"name", "Ask Mara about this"}, {"props", QJsonObject{{"sticker", "pink"}}}}});
+        QVERIFY2(added.errors.isEmpty(), qPrintable(added.errors.join("; ")));
+        // A sticker is a text annotation underneath, so BPMN can hold it.
+        QCOMPARE(d.node("Sticky")->type, QString("bpmn:textAnnotation"));
+        QVERIFY(!d.hasNonBpmn());
+
+        QString error;
+        const QByteArray xml = BpmnIO::save(d, &error);
+        QVERIFY2(!xml.isEmpty(), qPrintable(error));
+        QVERIFY(xml.contains("textFormat=\"text/markdown\""));
+        QVERIFY(xml.contains("xmlns:swim"));
+        Diagram again;
+        QVERIFY2(BpmnIO::load(xml, again, &error), qPrintable(error));
+        QCOMPARE(again.node(taskId)->props.value("notes").toString(), d.node(taskId)->props.value("notes").toString());
+        QCOMPARE(again.node(taskId)->props.value("data").toString(), d.node(taskId)->props.value("data").toString());
+        QCOMPARE(again.edge(flowId)->props.value("notes").toString(), QString("Only on weekdays."));
+        QCOMPARE(again.node("Sticky")->props.value("sticker").toString(), QString("pink"));
+        QCOMPARE(again.node("Sticky")->name, QString("Ask Mara about this"));
+        // Written once, not doubled, on the second trip.
+        const QByteArray twice = BpmnIO::save(again, &error);
+        QCOMPARE(twice.count("Needs **two** approvals"), 1);
+
+        // The assistant and the commands see what is written down.
+        const QByteArray described = QJsonDocument(again.describe()).toJson();
+        QVERIFY(described.contains("Needs **two** approvals"));
+        QVERIFY(Types::hasDetails(again.node(taskId)->props));
+        QVERIFY(!Types::hasDetails(again.node("Sticky")->props));
+
+        // Drawn with the mark and the sticker, in every format.
+        QTemporaryDir dir;
+        QVERIFY2(Render::exportFile(again, dir.path() + "/marked.svg", false, QColor("#FFD60A"), &error), qPrintable(error));
+    }
+
+    void aDocumentTurnsANoteIntoAStickerAndBack()
+    {
+        Document doc;
+        const QString id = doc.addNode("bpmn:sticker", 100, 100);
+        QCOMPARE(doc.selected().value("type").toString(), QString("bpmn:sticker"));
+        QCOMPARE(doc.selected().value("sticker").toString(), QString("yellow"));
+        doc.setProp(id, "notes", "More about this");
+        QCOMPARE(doc.selected().value("notes").toString(), QString("More about this"));
+        doc.setType(id, "bpmn:textAnnotation");
+        QCOMPARE(doc.selected().value("type").toString(), QString("bpmn:textAnnotation"));
+        doc.setType(id, "bpmn:sticker");
+        QCOMPARE(doc.selected().value("sticker").toString(), QString("yellow"));
+        doc.undo();
+        QCOMPARE(doc.selected().value("type").toString(), QString("bpmn:textAnnotation"));        // Undo brings back what a property held before.
+        doc.setProp(id, "notes", "Changed");
+        doc.undo();
+        QCOMPARE(doc.selected().value("notes").toString(), QString("More about this"));
+    }
+
+    void coloursAndLabelsSurviveABpmnFile()
+    {
+        Diagram d = bare();
+        QString taskId;
+        for (auto &n : d.nodes)
+            if (Types::isActivity(n.type)) { taskId = n.id; break; }
+        QVERIFY(!taskId.isEmpty() && !d.edges.isEmpty());
+        const QString flowId = d.edges.first().id;
+        // A file that never used colours is not given a palette.
+        QString error;
+        QVERIFY(!BpmnIO::save(d, &error).contains("swim:palette"));
+
+        const Ops::Result done = Ops::apply(d, QJsonArray{
+            QJsonObject{{"op", "color"}, {"name", "Urgent"}, {"value", "#ff0000"}},
+            QJsonObject{{"op", "set"}, {"id", taskId}, {"props", QJsonObject{{"color", "urgent"}, {"labels", QJsonArray{"manual", " GDPR ", "manual"}}}}},
+            QJsonObject{{"op", "set"}, {"id", flowId}, {"props", QJsonObject{{"color", "blue"}, {"labels", "happy path, checked"}}}}});
+        QVERIFY2(done.errors.isEmpty(), qPrintable(done.errors.join("; ")));
+        QCOMPARE(d.colorOf(d.node(taskId)->props), QColor("#ff0000"));
+        QCOMPARE(Types::labelsOf(d.node(taskId)->props), QStringList({"manual", "GDPR"}));
+        QVERIFY(Types::hasDetails(d.node(taskId)->props));
+        // A colour that is not in the palette is refused.
+        const Ops::Result refused = Ops::apply(d, QJsonArray{QJsonObject{{"op", "set"}, {"id", taskId}, {"props", QJsonObject{{"color", "mauve"}}}}});
+        QCOMPARE(refused.errors.size(), 1);
+
+        const QByteArray xml = BpmnIO::save(d, &error);
+        QVERIFY2(!xml.isEmpty(), qPrintable(error));
+        Diagram again;
+        QVERIFY2(BpmnIO::load(xml, again, &error), qPrintable(error));
+        QCOMPARE(again.colors().size(), 8);
+        QCOMPARE(again.colorOf(again.node(taskId)->props), QColor("#ff0000"));
+        QCOMPARE(again.colorName(again.edge(flowId)->props), QString("Blue"));
+        QCOMPARE(Types::labelsOf(again.edge(flowId)->props), QStringList({"happy path", "checked"}));
+        QCOMPARE(BpmnIO::save(again, &error).count("swim:palette"), 1);
+        // And in Swimlane's own format.
+        const Diagram native = Diagram::fromJson(d.toJson());
+        QCOMPARE(native.colorOf(native.node(taskId)->props), QColor("#ff0000"));
+        QVERIFY(d.describe().contains("colors"));
+    }
+
+    void deletingAColourReturnsItsElementsToTheUsualOne()
+    {
+        Document doc;
+        const QString a = doc.addNode("bpmn:task", 100, 100);
+        const QString b = doc.addNode("bpmn:task", 300, 100);
+        const QString flow = doc.connectNodes(a, b);
+        const QString colour = doc.addColor("Risky", "#aa00cc");
+        QVERIFY(!colour.isEmpty());
+        QCOMPARE(doc.colors().size(), 8);
+        doc.setSelection({a, flow});
+        doc.colorSelection(colour);
+        QCOMPARE(doc.colorUse(colour), 2);
+        QCOMPARE(doc.diagram().colorOf(doc.diagram().edge(flow)->props), QColor("#aa00cc"));
+        // Changing the colour changes everything that uses it.
+        doc.changeColor(colour, "Risk", "#00aa00");
+        QCOMPARE(doc.diagram().colorOf(doc.diagram().node(a)->props), QColor("#00aa00"));
+        QCOMPARE(doc.diagram().colorName(doc.diagram().node(a)->props), QString("Risk"));
+
+        doc.removeColor(colour);
+        QCOMPARE(doc.colors().size(), 7);
+        QVERIFY(!doc.diagram().node(a)->props.contains("color"));
+        QVERIFY(!doc.diagram().edge(flow)->props.contains("color"));
+        QVERIFY(!doc.diagram().colorOf(doc.diagram().node(a)->props).isValid());
+        // One step back, and both the colour and its use return.
+        doc.undo();
+        QCOMPARE(doc.colors().size(), 8);
+        QCOMPARE(doc.colorUse(colour), 2);
+    }
+
+    void searchFindsByNameNotesLabelsAndColour()
+    {
+        Document doc;
+        const QString a = doc.addNode("bpmn:userTask", 100, 100);
+        const QString b = doc.addNode("bpmn:task", 300, 100);
+        const QString flow = doc.connectNodes(a, b);
+        doc.rename(a, "Check the order");
+        doc.rename(b, "Send invoice");
+        doc.setProp(b, "notes", "Only after the order was checked.");
+        doc.addLabel(b, "finance, manual");
+        doc.addLabel(b, "Manual");
+        QCOMPARE(doc.selected().value("count").toInt() >= 0, true);
+        QCOMPARE(Types::labelsOf(doc.diagram().node(b)->props), QStringList({"finance", "manual"}));
+        QCOMPARE(doc.knownLabels(), QStringList({"finance", "manual"}));
+        doc.setSelection({flow});
+        doc.colorSelection("red");
+
+        const Diagram &d = doc.diagram();
+        QCOMPARE(d.find("ORDER"), QStringList({a, b}));
+        QCOMPARE(d.find("order check"), QStringList({a, b}));
+        QCOMPARE(d.find("finance"), QStringList({b}));
+        QCOMPARE(d.find("user task"), QStringList({a}));
+        QCOMPARE(d.find("red"), QStringList({flow}));
+        QVERIFY(d.find("nowhere").isEmpty());
+        QVERIFY(d.find("  ").isEmpty());
+        doc.removeLabel(b, "finance");
+        QVERIFY(doc.diagram().find("finance").isEmpty());
+
+        // Drawing with hits must not disturb drawing without.
+        QImage image(600, 300, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::white);
+        QPainter painter(&image);
+        const QStringList hits = doc.diagram().find("invoice");
+        const QSet<QString> set(hits.begin(), hits.end());
+        Render::paint(painter, doc.diagram(), Style::lightStyle(QColor("#FFD60A")), &set);
+        painter.end();
+        // The hit is drawn in full, the other task faint.
+        const QColor hitEdge = image.pixelColor(300, 140), fadedEdge = image.pixelColor(100, 140);
+        QVERIFY2(hitEdge.lightness() < 120, qPrintable(hitEdge.name()));
+        QVERIFY2(fadedEdge.lightness() > 150, qPrintable(fadedEdge.name()));
+    }
+
+    // No test inherits the project another one opened.
+    void init() { History::setProject({}); }
+
+    void aProjectSharesOnePaletteAmongItsDiagrams()
+    {
+        QTemporaryDir dir;
+        write(dir.path() + "/a.bpmn", kBare);
+        write(dir.path() + "/b.bpmn", kBare);
+        Project project(false);
+        QVERIFY(project.openFolder(dir.path()));
+        Document doc;
+        QObject::connect(&project, &Project::changed, &doc, &Document::projectChanged);
+
+        QVERIFY(doc.open(dir.path() + "/a.bpmn"));
+        // Nothing is written until a colour is used or the palette edited.
+        QVERIFY(!QFile::exists(dir.path() + "/.swimlane/palette.json"));
+        const QString colour = doc.addColor("Risky", "#aa00cc");
+        QVERIFY(QFile::exists(dir.path() + "/.swimlane/palette.json"));
+        QVERIFY(doc.save());
+
+        // The other diagram never saw the palette, and has it all the same.
+        QVERIFY(doc.open(dir.path() + "/b.bpmn"));
+        QCOMPARE(doc.colors().size(), 8);
+        QString taskId;
+        for (const auto &n : doc.diagram().nodes)
+            if (Types::isActivity(n.type)) { taskId = n.id; break; }
+        doc.setSelection({taskId});
+        doc.colorSelection(colour);
+        QVERIFY(doc.save());
+
+        // Deleted while b is closed: b loses the colour when it is opened.
+        QVERIFY(doc.open(dir.path() + "/a.bpmn"));
+        doc.removeColor(colour);
+        QVERIFY(doc.save());
+        QVERIFY(doc.open(dir.path() + "/b.bpmn"));
+        QCOMPARE(doc.colors().size(), 7);
+        QVERIFY(!doc.diagram().colorOf(doc.diagram().node(taskId)->props).isValid());
+        // Undoing the deletion in a brings it back for the project.
+        QVERIFY(doc.open(dir.path() + "/a.bpmn"));
+        doc.addColor("Again", "#112233");
+        doc.undo();
+        QVariantList shared;
+        QVERIFY(Palette::read(dir.path(), &shared));
+        QCOMPARE(shared.size(), 7);
+
+        // A new diagram in the project starts with the project's palette,
+        // and the list of files does not show the palette.
+        doc.changeColor("red", "Blocker", "");
+        doc.newDiagram();
+        QCOMPARE(doc.colors().first().toMap().value("name").toString(), QString("Blocker"));
+        QCOMPARE(project.fileCount(), 2);
+        project.close();
+        doc.newDiagram();
+        QCOMPARE(doc.colors().first().toMap().value("name").toString(), QString("Red"));
+    }
+
     void themeFallsBack()
     {
         QTemporaryDir dir;

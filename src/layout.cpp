@@ -515,7 +515,7 @@ void autoLayout(Diagram &d) {
         const TypeInfo *info = Types::info(n.type);
         if (n.hidden() || !info || Types::isContainer(n.type))
             continue;
-        if (n.type == "bpmn:textAnnotation") {
+        if (n.type == "bpmn:textAnnotation" && !n.props.contains("sticker")) {
             const double w = std::max(n.rect.width(), 220.0);
             n.rect.setSize(QSizeF(w, annotationHeight(n.name, w)));
         } else if (n.rect.width() <= 0 || n.rect.height() <= 0 || closed.contains(n.id)) {

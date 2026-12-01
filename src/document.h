@@ -25,6 +25,8 @@ class Document : public QObject {
     Q_PROPERTY(QVariantMap stats READ stats NOTIFY changed)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)
     Q_PROPERTY(QVariantList versions READ versions NOTIFY versionsChanged)
+    Q_PROPERTY(QVariantList colors READ colors NOTIFY changed)
+    Q_PROPERTY(QStringList knownLabels READ knownLabels NOTIFY changed)
 
 public:
     explicit Document(QObject *parent = nullptr);
@@ -47,6 +49,8 @@ public:
     // itself changes only with the next save.
     Q_INVOKABLE bool restoreVersion(const QString &id);
     Q_INVOKABLE void refreshVersions() { emit versionsChanged(); }
+    // Called when a project is opened or closed around the open diagram.
+    void projectChanged();
 
     Q_INVOKABLE bool open(const QString &path);
     Q_INVOKABLE bool openUrl(const QUrl &url);
@@ -67,6 +71,21 @@ public:
     Q_INVOKABLE void setType(const QString &id, const QString &type);
     Q_INVOKABLE void setProp(const QString &id, const QString &key, const QVariant &value);
     Q_INVOKABLE void setDiagramName(const QString &name);
+
+    // The palette of this diagram: {id, name, color}. Elements point at a
+    // colour by id, so renaming or re-tinting one changes all that use it.
+    QVariantList colors() const { return m_diagram.colors(); }
+    Q_INVOKABLE QString addColor(const QString &name, const QString &color);
+    Q_INVOKABLE void changeColor(const QString &id, const QString &name, const QString &color);
+    // Elements that used the colour go back to the usual one.
+    Q_INVOKABLE void removeColor(const QString &id);
+    Q_INVOKABLE int colorUse(const QString &id) const;
+    // Colours everything that is selected; an empty id takes the colour off.
+    Q_INVOKABLE void colorSelection(const QString &colorId);
+    Q_INVOKABLE void addLabel(const QString &id, const QString &label);
+    Q_INVOKABLE void removeLabel(const QString &id, const QString &label);
+    // Every label used in this diagram, for suggestions.
+    QStringList knownLabels() const;
     Q_INVOKABLE void deleteSelection();
     Q_INVOKABLE void selectAll();
     Q_INVOKABLE void clearSelection() { setSelection({}); }
@@ -106,6 +125,7 @@ signals:
 
 private:
     void push();
+    void sharePalette();
     void touch();
     void restore(const Diagram &diagram);
     void reparent(const QStringList &ids);

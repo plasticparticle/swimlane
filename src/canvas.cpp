@@ -40,6 +40,7 @@ void Canvas::setDocument(Document *document) {
     m_doc = document;
     if (m_doc) {
         connect(m_doc, &Document::changed, this, &Canvas::refresh);
+        connect(m_doc, &Document::changed, this, [this] { if (!m_search.isEmpty()) emit hitsChanged(); });
         connect(m_doc, &Document::selectionChanged, this, &Canvas::refresh);
         connect(m_doc, &Document::loaded, this, [this] { m_openAtStart = true; fit(); });
     }
@@ -156,10 +157,12 @@ void Canvas::resetZoom() { zoomAt(1 / m_zoom, width() / 2, height() / 2); }
 void Canvas::reveal(const QString &id) {
     if (!m_doc) return;
     const Node *n = m_doc->diagram().node(id);
-    if (!n || n->hidden()) return;
+    const Edge *e = n ? nullptr : m_doc->diagram().edge(id);
+    if ((!n || n->hidden()) && (!e || e->points.size() < 2)) return;
+    const QPointF middle = n ? n->rect.center() : Render::detailsMark(*e);
     m_fitMode = 0;
     if (m_zoom < 0.6) m_zoom = 0.9;
-    m_offset = QPointF(width() / 2, height() / 2) - n->rect.center() * m_zoom;
+    m_offset = QPointF(width() / 2, height() / 2) - middle * m_zoom;
     emit viewChanged();
     refresh();
 }
@@ -446,12 +449,46 @@ void Canvas::hoverMoveEvent(QHoverEvent *event) {
     if (now != m_hover || !m_connectFrom.isEmpty()) {
         m_hover = now;
         update();
+        emit hoverChanged();
     }
+}
+
+void Canvas::setSearch(const QString &search) {
+    if (search == m_search)
+        return;
+    m_search = search;
+    m_hitRevision = -1;
+    emit searchChanged();
+    emit hitsChanged();
+    update();
+}
+
+QStringList Canvas::hits() const {
+    if (!m_doc || m_search.trimmed().isEmpty())
+        return {};
+    if (m_hitRevision != m_doc->revision()) {
+        m_hits = m_doc->diagram().find(m_search);
+        m_hitRevision = m_doc->revision();
+    }
+    return m_hits;
+}
+
+QVariantMap Canvas::hoverDetails() const {
+    if (!m_doc || m_hover.isEmpty() || m_mode != Mode::Idle || !m_connectFrom.isEmpty())
+        return {};
+    const Node *n = m_doc->diagram().node(m_hover);
+    const Edge *e = n ? nullptr : m_doc->diagram().edge(m_hover);
+    const QVariantMap props = n ? n->props : e ? e->props : QVariantMap();
+    if (!Types::hasDetails(props))
+        return {};
+    return {{"notes", props.value("notes").toString().trimmed()}, {"data", props.value("data").toString().trimmed()},
+            {"labels", Types::labelsOf(props)}, {"x", m_cursor.x()}, {"y", m_cursor.y()}};
 }
 
 void Canvas::hoverLeaveEvent(QHoverEvent *) {
     m_hovered = false;
     m_hover.clear();
+    emit hoverChanged();
     update();
 }
 
@@ -494,7 +531,13 @@ void Canvas::paint(QPainter *p) {
     p->translate(m_offset);
     p->scale(m_zoom, m_zoom);
     const Diagram &d = m_doc->diagram();
-    Render::paint(*p, d, style);
+    if (m_search.trimmed().isEmpty()) {
+        Render::paint(*p, d, style);
+    } else {
+        const QStringList found = hits();
+        const QSet<QString> set(found.begin(), found.end());
+        Render::paint(*p, d, style, &set);
+    }
 
     const QColor accent = m_dark ? m_accent : m_accent.darker(130);
     auto outline = [&](const QString &id, double width, double alpha) {
@@ -585,6 +628,7 @@ void ShapeIcon::paint(QPainter *p) {
     if (Types::isContainer(m_type)) size = QSizeF(150, m_type == "bpmn:lane" ? 70 : 96);
     if (m_type == "bpmn:group") size = QSizeF(140, 96);
     if (m_type == "bpmn:textAnnotation") { size = QSizeF(70, 40); n.name = "Abc"; }
+    if (m_type == "bpmn:sticker") { size = QSizeF(62, 50); Types::normalize(n.type, n.props); }
     // Smaller than life, so the markers that tell activities apart show.
     if (Types::isActivity(m_type)) size = QSizeF(58, 42);
     if (m_type == "bpmn:choreographyTask") size = QSizeF(70, 62);

@@ -5,6 +5,8 @@
 
 #include <QCoreApplication>
 #include <QDomDocument>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QHash>
 #include <QRegularExpression>
 #include <QSet>
@@ -38,6 +40,38 @@ QVariantMap extraAttrs(const QDomElement &el, const QStringList &managed) {
             result.insert(a.name(), a.value());
     }
     return result;
+}
+
+// Notes are BPMN's own documentation element, so other tools show them
+// too. The data description is a second one, told apart by its format.
+const char *kDataFormat = "application/x-swimlane-data";
+
+// Takes a documentation element into the properties; false leaves it to be
+// kept as raw XML (a second free-text documentation, say).
+bool takeDocumentation(const QDomElement &el, QVariantMap &props) {
+    if (el.attribute("textFormat") == kDataFormat) {
+        props["data"] = el.text();
+        return true;
+    }
+    if (props.contains("notes"))
+        return false;
+    props["notes"] = el.text();
+    return true;
+}
+
+// The colour and the labels of an element are attributes in Swimlane's own
+// namespace, which other BPMN tools skip.
+const QStringList kSwimAttrs{"swim:sticker", "swim:color", "swim:labels"};
+
+void takeSwim(const QDomElement &el, QVariantMap &props) {
+    if (el.hasAttribute("swim:sticker")) props["sticker"] = el.attribute("swim:sticker");
+    if (el.hasAttribute("swim:color")) props["color"] = el.attribute("swim:color");
+    const QStringList labels = Types::labels(el.attribute("swim:labels"));
+    if (!labels.isEmpty()) props["labels"] = labels;
+}
+
+bool usesSwim(const QVariantMap &props) {
+    return props.contains("sticker") || props.contains("color") || !Types::labelsOf(props).isEmpty();
 }
 
 QVariantMap rawEntry(const QDomElement &el) {
@@ -82,14 +116,16 @@ struct Loader {
             lane.name = c.attribute("name");
             lane.parent = parentLane;
             lane.props["process"] = process;
-            const QVariantMap attrs = extraAttrs(c, {"id", "name"});
+            const QVariantMap attrs = extraAttrs(c, QStringList{"id", "name"} + kSwimAttrs);
             if (!attrs.isEmpty()) lane.props["_attrs"] = attrs;
+            takeSwim(c, lane.props);
             QVariantList raw;
             QVector<QDomElement> nested;
             for (auto k = c.firstChildElement(); !k.isNull(); k = k.nextSiblingElement()) {
                 const QString n = local(k.tagName());
                 if (n == "flowNodeRef") laneOfNode[k.text().trimmed()] = lane.id;
                 else if (n == "childLaneSet") nested << k;
+                else if (n == "documentation" && takeDocumentation(k, lane.props)) continue;
                 else raw << rawEntry(k);
             }
             if (!raw.isEmpty()) lane.props["_xml"] = raw;
@@ -126,11 +162,13 @@ struct Loader {
         e.name = el.attribute("name");
         e.source = el.attribute("sourceRef");
         e.target = el.attribute("targetRef");
-        const QVariantMap attrs = extraAttrs(el, {"id", "name", "sourceRef", "targetRef"});
+        const QVariantMap attrs = extraAttrs(el, QStringList{"id", "name", "sourceRef", "targetRef"} + kSwimAttrs);
         if (!attrs.isEmpty()) e.props["_attrs"] = attrs;
+        takeSwim(el, e.props);
         QVariantList raw;
         for (auto k = el.firstChildElement(); !k.isNull(); k = k.nextSiblingElement()) {
             if (local(k.tagName()) == "conditionExpression") e.props["conditional"] = true;
+            if (local(k.tagName()) == "documentation" && takeDocumentation(k, e.props)) continue;
             raw << rawEntry(k);
         }
         if (!raw.isEmpty()) e.props["_xml"] = raw;
@@ -155,9 +193,10 @@ struct Loader {
             n.props["interrupting"] = false;
         if (el.attribute("triggeredByEvent") == "true") n.props["triggeredByEvent"] = true;
         if (el.hasAttribute("default")) defaults.insert(el.attribute("default"));
-        const QVariantMap attrs = extraAttrs(el, {"id", "name", "processRef", "attachedToRef", "cancelActivity",
-                                                  "isInterrupting", "triggeredByEvent", "default"});
+        const QVariantMap attrs = extraAttrs(el, QStringList{"id", "name", "processRef", "attachedToRef", "cancelActivity",
+                                                             "isInterrupting", "triggeredByEvent", "default"} + kSwimAttrs);
         if (!attrs.isEmpty()) n.props["_attrs"] = attrs;
+        takeSwim(el, n.props);
         if (type == "bpmn:textAnnotation")
             for (auto k = el.firstChildElement(); !k.isNull(); k = k.nextSiblingElement())
                 if (local(k.tagName()) == "text")
@@ -166,8 +205,11 @@ struct Loader {
         const int index = d.nodes.size();
         d.nodes << n;
         QVariantList raw;
-        flowContainer(el, process, n.id, raw);
+        QVariantMap own;
+        flowContainer(el, process, n.id, raw, &own);
         Node &stored = d.nodes[index];
+        for (auto it = own.begin(); it != own.end(); ++it)
+            stored.props[it.key()] = it.value();
         if (!raw.isEmpty()) stored.props["_xml"] = raw;
         if (Types::isEvent(type)) {
             const QString def = eventDefinitionOf(raw, attrs);
@@ -181,12 +223,15 @@ struct Loader {
 
     // Reads the children of a process, sub-process, collaboration, or of a
     // single flow node; what is not modelled lands in `raw`.
-    void flowContainer(const QDomElement &el, const QString &process, const QString &parent, QVariantList &raw) {
+    void flowContainer(const QDomElement &el, const QString &process, const QString &parent, QVariantList &raw,
+                       QVariantMap *own = nullptr) {
         const bool annotation = local(el.tagName()) == "textAnnotation";
         for (auto c = el.firstChildElement(); !c.isNull(); c = c.nextSiblingElement()) {
             const QString n = local(c.tagName());
             const QString type = "bpmn:" + n;
             if (n == "incoming" || n == "outgoing" || (annotation && n == "text"))
+                continue;
+            if (own && n == "documentation" && takeDocumentation(c, *own))
                 continue;
             if (n == "laneSet") laneSet(c, process, {});
             else if (n == "dataInputAssociation") dataAssociation(c, parent, true);
@@ -306,22 +351,44 @@ struct Saver {
         }
     }
 
+    // Notes and the data description, written before everything else as
+    // the schema wants documentation to come first.
+    QString swim(const QVariantMap &props) {
+        QString text;
+        if (props.contains("sticker")) text += " swim:sticker=\"" + esc(props.value("sticker").toString()) + "\"";
+        if (props.contains("color")) text += " swim:color=\"" + esc(props.value("color").toString()) + "\"";
+        const QStringList labels = Types::labelsOf(props);
+        if (!labels.isEmpty()) text += " swim:labels=\"" + esc(labels.join(", ")) + "\"";
+        return text;
+    }
+
+    void details(int indent, const QVariantMap &props) {
+        const QString notes = props.value("notes").toString(), data = props.value("data").toString();
+        if (!notes.trimmed().isEmpty())
+            line(indent, "<" + p + "documentation textFormat=\"text/markdown\">" + notes.toHtmlEscaped() + "</" + p + "documentation>");
+        if (!data.trimmed().isEmpty())
+            line(indent, "<" + p + "documentation textFormat=\"" + kDataFormat + "\">" + data.toHtmlEscaped() + "</" + p + "documentation>");
+    }
+
     void edgeElement(int indent, const Edge &e) {
         const QString tag = p + e.type.mid(5);
         QString head = "<" + tag + " id=\"" + esc(e.id) + "\"";
         if (!e.name.isEmpty()) head += " name=\"" + esc(e.name) + "\"";
         head += " sourceRef=\"" + esc(e.source) + "\" targetRef=\"" + esc(e.target) + "\"";
-        head += attrText(e.props.value("_attrs").toMap());
+        head += swim(e.props) + attrText(e.props.value("_attrs").toMap());
         QVariantList raw = e.props.value("_xml").toList();
         bool hasCondition = false;
         for (const auto &v : raw)
             hasCondition |= v.toMap().value("n") == "conditionExpression";
         const bool addCondition = e.props.value("conditional").toBool() && !hasCondition && e.type == "bpmn:sequenceFlow";
-        if (raw.isEmpty() && !addCondition) {
+        const bool documented = !e.props.value("notes").toString().trimmed().isEmpty()
+                             || !e.props.value("data").toString().trimmed().isEmpty();
+        if (raw.isEmpty() && !addCondition && !documented) {
             line(indent, head + " />");
             return;
         }
         line(indent, head + ">");
+        details(indent + 1, e.props);
         rawChildren(indent + 1, raw);
         if (addCondition) line(indent + 1, "<" + p + "conditionExpression />");
         line(indent, "</" + tag + ">");
@@ -358,7 +425,7 @@ struct Saver {
         const bool newEventDef = Types::isEvent(n.type) && eventDef != eventDefinitionOf(raw, attrs);
         if (newEventDef) attrs.remove("parallelMultiple");
         if (newEventDef && eventDef == "parallelMultiple") attrs["parallelMultiple"] = "true";
-        head += attrText(attrs);
+        head += swim(n.props) + attrText(attrs);
         const QString marker = n.props.value("marker").toString();
         const bool newMarker = Types::isActivity(n.type) && marker != markerOf(raw);
 
@@ -367,6 +434,7 @@ struct Saver {
         const QString saved = out;
         out.clear();
         const QStringList first{"documentation", "extensionElements"};
+        details(in, n.props);
         for (const auto &v : raw)
             if (first.contains(v.toMap().value("n").toString()))
                 line(in, v.toMap().value("x").toString());
@@ -439,8 +507,9 @@ struct Saver {
         for (const Node *lane : list) {
             QString head = "<" + p + "lane id=\"" + esc(lane->id) + "\"";
             if (!lane->name.isEmpty()) head += " name=\"" + esc(lane->name) + "\"";
-            head += attrText(lane->props.value("_attrs").toMap());
+            head += swim(lane->props) + attrText(lane->props.value("_attrs").toMap());
             line(indent + 1, head + ">");
+            details(indent + 2, lane->props);
             rawChildren(indent + 2, lane->props.value("_xml").toList());
             for (const auto &n : d.nodes)
                 if (n.parent == lane->id
@@ -483,6 +552,13 @@ struct Saver {
         // which other BPMN tools skip.
         bool docked = false, declared = false;
         for (const auto &e : d.edges) docked |= e.props.contains("sourceSide") || e.props.contains("targetSide");
+        for (const auto &e : d.edges) docked |= usesSwim(e.props);
+        for (const auto &n : d.nodes) docked |= usesSwim(n.props);
+        // The palette travels with the file, as one attribute of the root.
+        if (d.usesColors()) {
+            docked = true;
+            rootAttrs << QVariant(QVariantList{"swim:palette", QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(d.colors())).toJson(QJsonDocument::Compact))});
+        }
         for (const auto &v : rootAttrs) declared |= v.toList().value(0).toString() == "xmlns:swim";
         if (docked && !declared) rootAttrs << QVariant(QVariantList{"xmlns:swim", "https://swimlane.app/ns/1"});
 
@@ -596,8 +672,13 @@ bool load(const QByteArray &xml, Diagram &diagram, QString *error) {
     d.meta["prefix"] = colon < 0 ? QString() : root.tagName().left(colon + 1);
     QVariantList rootAttrs;
     const auto attrs = root.attributes();
-    for (int i = 0; i < attrs.count(); ++i)
-        rootAttrs << QVariant(QVariantList{attrs.item(i).toAttr().name(), attrs.item(i).toAttr().value()});
+    for (int i = 0; i < attrs.count(); ++i) {
+        const QDomAttr a = attrs.item(i).toAttr();
+        if (a.name() == "swim:palette")
+            d.setColors(QJsonDocument::fromJson(a.value().toUtf8()).array().toVariantList());
+        else
+            rootAttrs << QVariant(QVariantList{a.name(), a.value()});
+    }
     d.meta["rootAttrs"] = rootAttrs;
 
     QVariantList processes, rawRoot, rawDiagrams;

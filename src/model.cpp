@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QJsonArray>
+#include <QRegularExpression>
 #include <QSet>
 
 namespace {
@@ -37,6 +38,7 @@ const QVector<TypeInfo> kTypes = {
     T("bpmn:dataStoreReference", "Data store", "Data & artifacts", 50, 50),
     T("bpmn:textAnnotation", "Text annotation", "Data & artifacts", 160, 50),
     T("bpmn:group", "Group", "Data & artifacts", 300, 200),
+    T("bpmn:sticker", "Sticky note", "Data & artifacts", 170, 120),
 
     T("bpmn:participant", "Pool", "Pools & lanes", 800, 250),
     T("bpmn:lane", "Lane", "Pools & lanes", 770, 125),
@@ -118,6 +120,36 @@ bool labelOutside(const QString &type) {
 }
 bool isDecision(const QString &type) {
     return isGateway(type) || type == "flow:decision" || type == "epc:xor" || type == "epc:and" || type == "epc:or";
+}
+
+void normalize(QString &type, QVariantMap &props) {
+    if (type == "bpmn:sticker") {
+        type = "bpmn:textAnnotation";
+        if (!props.contains("sticker")) props["sticker"] = "yellow";
+    }
+}
+bool isSticker(const QString &type, const QVariantMap &props) {
+    return type == "bpmn:sticker" || (type == "bpmn:textAnnotation" && props.contains("sticker"));
+}
+bool hasDetails(const QVariantMap &props) {
+    return !props.value("notes").toString().trimmed().isEmpty() || !props.value("data").toString().trimmed().isEmpty()
+        || !labelsOf(props).isEmpty();
+}
+QStringList labels(const QVariant &value) {
+    QStringList raw;
+    if (value.typeId() == QMetaType::QString) raw = value.toString().split(QRegularExpression("[,;\\n]"));
+    else for (const auto &v : value.toList()) raw << v.toString().split(QRegularExpression("[,;\\n]"));
+    QStringList result;
+    for (const QString &part : raw) {
+        const QString label = part.simplified();
+        bool known = false;
+        for (const QString &have : result) known |= have.compare(label, Qt::CaseInsensitive) == 0;
+        if (!label.isEmpty() && !known) result << label;
+    }
+    return result;
+}
+QStringList labelsOf(const QVariantMap &props) {
+    return props.contains("labels") ? labels(props.value("labels")) : QStringList();
 }
 
 QString edgeTypeFor(const QString &s, const QString &t, bool samePool) {
@@ -243,8 +275,10 @@ QJsonObject Diagram::toJson() const {
         if (!e.props.isEmpty()) o["props"] = QJsonObject::fromVariantMap(e.props);
         es << o;
     }
+    QVariantMap kept = meta;
+    if (usesColors()) kept["colors"] = colors();
     return {{"format", "swimlane"}, {"version", 1}, {"name", name}, {"nodes", ns}, {"edges", es},
-            {"meta", QJsonObject::fromVariantMap(meta)}};
+            {"meta", QJsonObject::fromVariantMap(kept)}};
 }
 
 Diagram Diagram::fromJson(const QJsonObject &object) {
@@ -280,6 +314,84 @@ Diagram Diagram::fromJson(const QJsonObject &object) {
     return d;
 }
 
+QVariantList Diagram::colors() const {
+    if (meta.contains("colors"))
+        return meta.value("colors").toList();
+    static const char *starter[][3] = {{"red", "Red", "#E5534B"}, {"orange", "Orange", "#E8893A"}, {"yellow", "Yellow", "#D9B013"},
+                                       {"green", "Green", "#3FA65A"}, {"blue", "Blue", "#3D8BE8"}, {"purple", "Purple", "#9A6BE0"},
+                                       {"grey", "Grey", "#8A8F98"}};
+    QVariantList list;
+    for (const auto &c : starter)
+        list << QVariantMap{{"id", c[0]}, {"name", QCoreApplication::translate("Types", c[1])}, {"color", c[2]}};
+    return list;
+}
+
+void Diagram::setColors(const QVariantList &colors) {
+    meta["colors"] = colors;
+}
+
+bool Diagram::usesColors() const {
+    if (meta.contains("colors"))
+        return true;
+    for (const auto &n : nodes) if (n.props.contains("color")) return true;
+    for (const auto &e : edges) if (e.props.contains("color")) return true;
+    return false;
+}
+
+QColor Diagram::colorOf(const QVariantMap &props) const {
+    const auto it = props.constFind("color");
+    if (it == props.constEnd())
+        return {};
+    const QString id = it->toString();
+    for (const auto &v : colors())
+        if (v.toMap().value("id").toString() == id)
+            return QColor(v.toMap().value("color").toString());
+    return {};
+}
+
+QString Diagram::colorName(const QVariantMap &props) const {
+    const QString id = props.value("color").toString();
+    if (!id.isEmpty())
+        for (const auto &v : colors())
+            if (v.toMap().value("id").toString() == id)
+                return v.toMap().value("name").toString();
+    return {};
+}
+
+QString Diagram::colorId(const QString &idOrName) const {
+    const QVariantList list = colors();
+    for (const auto &v : list)
+        if (v.toMap().value("id").toString() == idOrName)
+            return idOrName;
+    for (const auto &v : list)
+        if (v.toMap().value("name").toString().compare(idOrName.trimmed(), Qt::CaseInsensitive) == 0)
+            return v.toMap().value("id").toString();
+    return {};
+}
+
+QStringList Diagram::find(const QString &query) const {
+    const QStringList words = query.toLower().split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+    QStringList hits;
+    if (words.isEmpty())
+        return hits;
+    auto matches = [&](const QString &name, const QString &type, const QVariantMap &props) {
+        const QString hay = (name + '\n' + Types::label(type) + '\n' + props.value("notes").toString() + '\n'
+                             + props.value("data").toString() + '\n' + Types::labelsOf(props).join('\n') + '\n'
+                             + colorName(props)).toLower();
+        for (const QString &word : words)
+            if (!hay.contains(word))
+                return false;
+        return true;
+    };
+    for (const auto &n : nodes)
+        if (!n.hidden() && matches(n.name, Types::isSticker(n.type, n.props) ? QString("bpmn:sticker") : n.type, n.props))
+            hits << n.id;
+    for (const auto &e : edges)
+        if (matches(e.name, e.type, e.props))
+            hits << e.id;
+    return hits;
+}
+
 QJsonObject Diagram::describe() const {
     auto visibleProps = [](const QVariantMap &props) {
         QJsonObject o;
@@ -307,5 +419,7 @@ QJsonObject Diagram::describe() const {
         if (!p.isEmpty()) o["props"] = p;
         es << o;
     }
-    return {{"name", name}, {"nodes", ns}, {"edges", es}};
+    QJsonObject result{{"name", name}, {"nodes", ns}, {"edges", es}};
+    if (usesColors()) result["colors"] = QJsonArray::fromVariantList(colors());
+    return result;
 }

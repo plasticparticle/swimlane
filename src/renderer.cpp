@@ -284,10 +284,11 @@ void paintEdge(QPainter &p, const Diagram &d, const Edge &e, const Style &s, int
     const Node *src = d.node(e.source), *dst = d.node(e.target);
     if (!src || !dst || src->hidden() || dst->hidden() || e.points.size() < 2)
         return;
-    const QColor line = mix(s.stroke, s.background, 0.12);
+    const QColor own = d.colorOf(e.props);
+    const QColor line = own.isValid() ? own : mix(s.stroke, s.background, 0.12);
     const bool message = e.type == "bpmn:messageFlow";
     const bool dotted = e.type == "bpmn:association" || e.type.startsWith("bpmn:data");
-    QPen stroke = pen(line, 1.5);
+    QPen stroke = pen(line, own.isValid() ? 2.0 : 1.5);
     if (message) stroke.setDashPattern({5, 4});
     if (dotted) stroke.setDashPattern({0.5, 3.5});
     stroke.setCapStyle(dotted ? Qt::RoundCap : Qt::FlatCap);
@@ -531,11 +532,42 @@ QHash<QString, QRectF> edgeLabels(const Diagram &d) {
     return result;
 }
 
-void paintNode(QPainter &p, const Diagram &d, const Node &n, const Style &s) {
+QColor stickerColor(const QString &name) {
+    static const QHash<QString, QColor> colors{{"yellow", "#FBE56F"}, {"green", "#BFE8A6"}, {"blue", "#A8D3F5"},
+                                               {"pink", "#F7B6CB"}, {"orange", "#FBC58B"}};
+    return colors.value(name, colors.value("yellow"));
+}
+
+// The small mark that says: there is more written down about this one.
+void paintBadge(QPainter &p, const QPointF &c, const Style &s) {
+    p.setPen(QPen(s.background, 1.5));
+    p.setBrush(s.accent);
+    p.drawEllipse(c, 7.5, 7.5);
+    p.setPen(QPen(s.accent.lightnessF() > 0.55 ? QColor("#1c1c1e") : QColor(Qt::white), 1.4, Qt::SolidLine, Qt::RoundCap));
+    for (int i = -1; i <= 1; ++i)
+        p.drawLine(QPointF(c.x() - 3.5, c.y() + i * 3), QPointF(c.x() + (i == 1 ? 1.0 : 3.5), c.y() + i * 3));
+}
+
+// A shape with a colour of its own is drawn as usual, with every colour
+// that says "what kind of shape" replaced by that one.
+Style recolored(const Style &base, const QColor &own) {
+    Style s = base;
+    s.start = s.end = s.intermediate = s.gateway = s.task = s.data = own;
+    s.epcEvent = s.epcFunction = s.epcOrg = s.epcSystem = own;
+    s.surface = mix(base.surface, own, base.dark ? 0.2 : 0.12);
+    s.header = mix(base.header, own, base.dark ? 0.38 : 0.3);
+    s.lane = mix(base.lane, own, base.dark ? 0.1 : 0.06);
+    s.muted = mix(base.muted, own, 0.75);
+    return s;
+}
+
+void paintNode(QPainter &p, const Diagram &d, const Node &n, const Style &base) {
+    const QColor own = d.colorOf(n.props);
+    const Style s = own.isValid() ? recolored(base, own) : base;
     const QRectF r = n.rect;
     const QPointF c = r.center();
     const QString &t = n.type;
-    const QColor soft = mix(s.stroke, s.background, 0.45);
+    const QColor soft = own.isValid() ? own : mix(s.stroke, s.background, 0.45);
     auto tint = [&](const QColor &col) { return mix(s.surface, col, s.dark ? 0.16 : 0.09); };
     auto inside = [&](const QRectF &box, int px = 12) { text(p, box, n.name, font(px), s.text); };
     auto outside = [&] {
@@ -680,6 +712,27 @@ void paintNode(QPainter &p, const Diagram &d, const Node &n, const Style &s) {
         cylinder(p, r);
         if (t == "flow:database") inside(r.adjusted(4, r.height() * 0.25, -4, -2), 11);
         else outside();
+    } else if (t == "bpmn:textAnnotation" && n.props.contains("sticker")) {
+        // A sticky note keeps its paper colour and dark writing in both
+        // modes, like a real one on any desk.
+        const QColor paper = own.isValid() ? mix(own, QColor(Qt::white), 0.45) : stickerColor(n.props.value("sticker").toString());
+        const double fold = std::min(16.0, std::min(r.width(), r.height()) / 3);
+        QPainterPath sheet;
+        sheet.moveTo(r.topLeft());
+        sheet.lineTo(r.topRight());
+        sheet.lineTo(r.right(), r.bottom() - fold);
+        sheet.lineTo(r.right() - fold, r.bottom());
+        sheet.lineTo(r.bottomLeft());
+        sheet.closeSubpath();
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 0, 0, s.dark ? 90 : 40));
+        p.drawPath(sheet.translated(2, 3));
+        p.setBrush(paper);
+        p.drawPath(sheet);
+        p.setBrush(paper.darker(118));
+        p.drawPolygon(QPolygonF{QPointF(r.right(), r.bottom() - fold), QPointF(r.right() - fold, r.bottom()),
+                                QPointF(r.right() - fold, r.bottom() - fold)});
+        text(p, r.adjusted(10, 8, -10, -8), n.name, font(12), QColor("#1c1c1e"), Qt::AlignLeft | Qt::AlignTop);
     } else if (t == "bpmn:textAnnotation") {
         p.setPen(pen(s.muted, 1.5));
         p.setBrush(Qt::NoBrush);
@@ -788,9 +841,22 @@ void paintNode(QPainter &p, const Diagram &d, const Node &n, const Style &s) {
     }
 }
 
-void paint(QPainter &p, const Diagram &d, const Style &s) {
+void paint(QPainter &p, const Diagram &d, const Style &s, const QSet<QString> *hits) {
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::TextAntialiasing, true);
+    // During a search the hits stay as they are, with a glow behind them,
+    // and everything else steps back.
+    const double faded = 0.22;
+    auto dim = [&](const QString &id) { p.setOpacity(!hits || hits->contains(id) ? 1.0 : faded); };
+    auto glowNode = [&](const Node &n) {
+        if (!hits || !hits->contains(n.id) || Types::isContainer(n.type))
+            return;
+        QColor glow = s.accent;
+        glow.setAlphaF(0.3);
+        p.setPen(Qt::NoPen);
+        p.setBrush(glow);
+        p.drawRoundedRect(n.rect.adjusted(-7, -7, 7, 7), 10, 10);
+    };
     struct Entry { int rank, depth, index; };
     QVector<Entry> order;
     for (int i = 0; i < d.nodes.size(); ++i) {
@@ -805,8 +871,17 @@ void paint(QPainter &p, const Diagram &d, const Style &s) {
         return a.rank != b.rank ? a.rank < b.rank : a.depth < b.depth;
     });
     int k = 0;
-    for (; k < order.size() && order[k].rank <= 2; ++k)
-        paintNode(p, d, d.nodes[order[k].index], s);
+    for (; k < order.size() && order[k].rank <= 2; ++k) {
+        const Node &n = d.nodes[order[k].index];
+        dim(n.id);
+        glowNode(n);
+        paintNode(p, d, n, s);
+        if (hits && hits->contains(n.id) && Types::isContainer(n.type)) {
+            p.setPen(QPen(s.accent, 3));
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(n.rect);
+        }
+    }
     QVector<Upright> uprights;
     for (int i = 0; i < d.edges.size(); ++i) {
         const Edge &e = d.edges[i];
@@ -818,10 +893,25 @@ void paint(QPainter &p, const Diagram &d, const Style &s) {
                 uprights.append({e.points[k].x(), std::min(e.points[k].y(), e.points[k + 1].y()),
                                  std::max(e.points[k].y(), e.points[k + 1].y()), i});
     }
-    for (int i = 0; i < d.edges.size(); ++i)
-        paintEdge(p, d, d.edges[i], s, i, uprights);
-    for (; k < order.size(); ++k)
-        paintNode(p, d, d.nodes[order[k].index], s);
+    for (int i = 0; i < d.edges.size(); ++i) {
+        const Edge &e = d.edges[i];
+        dim(e.id);
+        if (hits && hits->contains(e.id) && e.points.size() >= 2 && d.node(e.source) && d.node(e.target)) {
+            QColor glow = s.accent;
+            glow.setAlphaF(0.35);
+            p.setPen(QPen(glow, 9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(Qt::NoBrush);
+            p.drawPath(edgePath(e));
+        }
+        paintEdge(p, d, e, s, i, uprights);
+    }
+    for (; k < order.size(); ++k) {
+        const Node &n = d.nodes[order[k].index];
+        dim(n.id);
+        glowNode(n);
+        paintNode(p, d, n, s);
+    }
+    p.setOpacity(1);
     QColor halo = s.background;
     halo.setAlphaF(0.82);
     const QHash<QString, QRectF> labels = edgeLabels(d);
@@ -832,11 +922,48 @@ void paint(QPainter &p, const Diagram &d, const Style &s) {
         const QRectF label = labels.value(e.id);
         if (label.isNull())
             continue;
+        dim(e.id);
         p.setPen(Qt::NoPen);
         p.setBrush(halo);
         p.drawRoundedRect(label.adjusted(-4, -1, 4, 1), 3, 3);
         text(p, label, e.name, font(11), s.muted.lighter(s.dark ? 125 : 100), Qt::AlignHCenter | Qt::AlignTop);
     }
+    for (const auto &n : d.nodes)
+        if (!n.hidden() && Types::hasDetails(n.props)) {
+            dim(n.id);
+            paintBadge(p, detailsMark(n), s);
+        }
+    for (const auto &e : d.edges) {
+        const Node *src = d.node(e.source), *dst = d.node(e.target);
+        if (src && dst && !src->hidden() && !dst->hidden() && e.points.size() >= 2 && Types::hasDetails(e.props)) {
+            dim(e.id);
+            paintBadge(p, detailsMark(e), s);
+        }
+    }
+    p.setOpacity(1);
+}
+
+QPointF detailsMark(const Node &n) {
+    // Pools and lanes carry it at the top of their name strip; everything
+    // else on its top right corner.
+    if (Types::isContainer(n.type))
+        return n.rect.topLeft() + QPointF(15, 14);
+    return QPointF(n.rect.right() - 1, n.rect.top() + 1);
+}
+
+QPointF detailsMark(const Edge &e) {
+    // Halfway along the line.
+    double total = 0;
+    for (int i = 0; i + 1 < e.points.size(); ++i)
+        total += QLineF(e.points[i], e.points[i + 1]).length();
+    double left = total / 2;
+    for (int i = 0; i + 1 < e.points.size(); ++i) {
+        const QLineF part(e.points[i], e.points[i + 1]);
+        if (left <= part.length() || i + 2 == e.points.size())
+            return part.length() > 0 ? part.pointAt(std::min(1.0, left / part.length())) : part.p1();
+        left -= part.length();
+    }
+    return e.points.value(0);
 }
 
 QRectF contentBounds(const Diagram &d) {

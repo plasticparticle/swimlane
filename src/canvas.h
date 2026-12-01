@@ -16,6 +16,9 @@ class Canvas : public QQuickPaintedItem {
     Q_PROPERTY(QColor accent READ accent WRITE setAccent NOTIFY accentChanged)
     Q_PROPERTY(bool connecting READ connecting NOTIFY connectingChanged)
     Q_PROPERTY(QRectF selectionRect READ selectionRect NOTIFY overlayChanged)
+    Q_PROPERTY(QVariantMap hoverDetails READ hoverDetails NOTIFY hoverChanged)
+    Q_PROPERTY(QString search READ search WRITE setSearch NOTIFY searchChanged)
+    Q_PROPERTY(QStringList hits READ hits NOTIFY hitsChanged)
 
 public:
     explicit Canvas(QQuickItem *parent = nullptr);
@@ -29,6 +32,15 @@ public:
     void setAccent(const QColor &accent);
     bool connecting() const { return !m_connectFrom.isEmpty(); }
     QRectF selectionRect() const;
+    // The notes and data of the element under the pointer, with where to
+    // show them; empty when it has none.
+    QVariantMap hoverDetails() const;
+
+    // What is being searched for. While it is not empty, the hits are
+    // highlighted and everything else is drawn faint.
+    QString search() const { return m_search; }
+    void setSearch(const QString &search);
+    QStringList hits() const;
 
     void paint(QPainter *painter) override;
 
@@ -52,6 +64,9 @@ signals:
     void accentChanged();
     void connectingChanged();
     void overlayChanged();
+    void hoverChanged();
+    void searchChanged();
+    void hitsChanged();
     void editRequested(const QString &id);
 
 protected:
@@ -95,6 +110,9 @@ private:
     QRectF m_resizeStart;
     QString m_hover, m_connectFrom, m_pressHit;
     bool m_toggle = false;
+    QString m_search;
+    mutable QStringList m_hits;
+    mutable int m_hitRevision = -1;
 };
 
 // One element drawn small, for the palette.

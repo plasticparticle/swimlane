@@ -4,6 +4,7 @@
 #include <QHash>
 #include <QPainter>
 #include <QPainterPath>
+#include <QSet>
 #include <QString>
 
 #include "model.h"
@@ -24,10 +25,15 @@ struct Style {
 namespace Render {
 QFont font(int pixelSize, bool bold = false);
 QSizeF measure(const QString &text, double width, int pixelSize);
-void paint(QPainter &painter, const Diagram &diagram, const Style &style);
+// With `hits` (a search is on), those elements are highlighted and the rest
+// is drawn faint.
+void paint(QPainter &painter, const Diagram &diagram, const Style &style, const QSet<QString> *hits = nullptr);
 void paintNode(QPainter &painter, const Diagram &diagram, const Node &node, const Style &style);
 QPainterPath edgePath(const Edge &edge);
 QRectF nodeLabelRect(const Node &node);
+// Where the mark for stored notes sits.
+QPointF detailsMark(const Node &node);
+QPointF detailsMark(const Edge &edge);
 QRectF edgeLabelRect(const Edge &edge);
 QHash<QString, QRectF> edgeLabels(const Diagram &diagram);
 // Everything the drawing touches, labels included.

@@ -20,3 +20,17 @@ bool keep(const QString &file);
 QVariantList versions(const QString &file);
 
 }
+
+// The palette of a project: one list of colours for all its diagrams, kept
+// in the project's .swimlane folder. Each diagram also carries a copy, so
+// a file that leaves the project still shows its colours.
+namespace Palette {
+
+// The folder whose palette a diagram follows: the open project when the
+// file is in it (or not saved yet), else the nearest folder above the file
+// that already has a palette. Empty for a loose file.
+QString home(const QString &file);
+bool read(const QString &folder, QVariantList *colors);
+bool write(const QString &folder, const QVariantList &colors);
+
+}

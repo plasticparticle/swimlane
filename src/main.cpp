@@ -51,7 +51,8 @@ int main(int argc, char *argv[]) {
     assistant.setProject(&project);
     QObject::connect(&project, &Project::message, &document, &Document::say);
     // Versions are kept with the project, so the list follows it.
-    QObject::connect(&project, &Project::changed, &document, &Document::refreshVersions);
+    // and so is the palette.
+    QObject::connect(&project, &Project::changed, &document, &Document::projectChanged);
     FilePicker files;
 
     qmlRegisterType<Canvas>("Swimlane", 1, 0, "DiagramCanvas");

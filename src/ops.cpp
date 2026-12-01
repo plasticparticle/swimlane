@@ -9,6 +9,7 @@
 #include <QSet>
 
 #include "bpmnio.h"
+#include "history.h"
 #include "layout.h"
 
 namespace {
@@ -23,13 +24,28 @@ QString prefixFor(const QString &type) {
     return name;
 }
 
-void mergeProps(QVariantMap &props, const QJsonObject &incoming) {
+// Returns what is wrong, or nothing.
+QString mergeProps(const Diagram &d, QVariantMap &props, const QJsonObject &incoming) {
+    QString problem;
     for (auto it = incoming.begin(); it != incoming.end(); ++it) {
         if (it.key().startsWith('_'))
             continue;
-        if (it.value().isNull()) props.remove(it.key());
-        else props.insert(it.key(), it.value().toVariant());
+        if (it.value().isNull() || (it.key() == "color" && it.value().toString().isEmpty())) {
+            props.remove(it.key());
+        } else if (it.key() == "color") {
+            // By id or by name; a colour has to be in the palette first.
+            const QString id = d.colorId(it.value().toString());
+            if (id.isEmpty()) problem = "no colour \"" + it.value().toString() + "\" in the palette; add it with the \"color\" operation";
+            else props.insert("color", id);
+        } else if (it.key() == "labels") {
+            const QStringList labels = Types::labels(it.value().toVariant());
+            if (labels.isEmpty()) props.remove("labels");
+            else props.insert("labels", labels);
+        } else {
+            props.insert(it.key(), it.value().toVariant());
+        }
     }
+    return problem;
 }
 
 }
@@ -69,7 +85,9 @@ Result apply(Diagram &d, const QJsonArray &ops) {
             n.type = type;
             n.name = o.value("name").toString();
             n.parent = parent;
-            mergeProps(n.props, o.value("props").toObject());
+            const QString problem = mergeProps(d, n.props, o.value("props").toObject());
+            if (!problem.isEmpty()) fail(i, problem);
+            Types::normalize(n.type, n.props);
             n.rect = QRectF(0, 0, o.value("w").toDouble(info->w), o.value("h").toDouble(info->h));
             if (o.contains("x") && o.contains("y")) {
                 n.rect.moveTo(o.value("x").toDouble(), o.value("y").toDouble());
@@ -94,7 +112,8 @@ Result apply(Diagram &d, const QJsonArray &ops) {
             e.name = o.value("name").toString();
             e.source = from;
             e.target = to;
-            mergeProps(e.props, o.value("props").toObject());
+            const QString problem = mergeProps(d, e.props, o.value("props").toObject());
+            if (!problem.isEmpty()) fail(i, problem);
             d.edges << e;
             newEdges << e.id;
         } else if (op == "rename" || op == "set" || op == "move") {
@@ -106,8 +125,10 @@ Result apply(Diagram &d, const QJsonArray &ops) {
                 const QString type = o.value("type").toString();
                 if (!Types::info(type) || Types::isEdge(type) != (e != nullptr)) { fail(i, "\"" + id + "\" cannot become \"" + type + "\""); continue; }
                 (n ? n->type : e->type) = type;
+                if (n) Types::normalize(n->type, n->props);
             }
-            mergeProps(n ? n->props : e->props, o.value("props").toObject());
+            const QString problem = mergeProps(d, n ? n->props : e->props, o.value("props").toObject());
+            if (!problem.isEmpty()) fail(i, problem);
             if (n && o.contains("parent")) {
                 const QString parent = o.value("parent").toString();
                 if (!parent.isEmpty() && (!d.node(parent) || parent == id)) { fail(i, "parent \"" + parent + "\" does not exist"); continue; }
@@ -117,6 +138,35 @@ Result apply(Diagram &d, const QJsonArray &ops) {
             if (n && o.contains("x") && o.contains("y")) n->rect.moveTo(o.value("x").toDouble(), o.value("y").toDouble());
             if (n && o.contains("w") && o.contains("h")) n->rect.setSize(QSizeF(o.value("w").toDouble(), o.value("h").toDouble()));
             if (n) moved.insert(id);
+        } else if (op == "color") {
+            // Adds a colour to the palette, changes one, or (with
+            // "remove") takes it out; what used it goes back to normal.
+            const QString name = o.value("name").toString().simplified();
+            const QString value = o.value("value").toString();
+            QString known = d.colorId(id.isEmpty() ? name : id);
+            QVariantList list = d.colors();
+            if (o.value("remove").toBool()) {
+                if (known.isEmpty()) { fail(i, "no colour \"" + (id.isEmpty() ? name : id) + "\" in the palette"); continue; }
+                for (int k = list.size() - 1; k >= 0; --k)
+                    if (list[k].toMap().value("id").toString() == known) list.removeAt(k);
+                for (auto &node : d.nodes) if (node.props.value("color").toString() == known) node.props.remove("color");
+                for (auto &edge : d.edges) if (edge.props.value("color").toString() == known) edge.props.remove("color");
+            } else if (known.isEmpty()) {
+                if (name.isEmpty() || !QColor::isValidColorName(value)) { fail(i, "a new colour needs a \"name\" and a \"value\" like \"#3D8BE8\""); continue; }
+                known = id;
+                for (int k = 1; known.isEmpty() || !d.colorId(known).isEmpty(); ++k) known = QString("c%1").arg(k);
+                list << QVariantMap{{"id", known}, {"name", name}, {"color", QColor(value).name()}};
+            } else {
+                if (!value.isEmpty() && !QColor::isValidColorName(value)) { fail(i, "\"" + value + "\" is not a colour"); continue; }
+                for (auto &v : list) {
+                    QVariantMap entry = v.toMap();
+                    if (entry.value("id").toString() != known) continue;
+                    if (!name.isEmpty()) entry["name"] = name;
+                    if (!value.isEmpty()) entry["color"] = QColor(value).name();
+                    v = entry;
+                }
+            }
+            d.setColors(list);
         } else if (op == "delete") {
             if (d.node(id)) d.removeNode(id);
             else if (d.edge(id)) d.removeEdge(id);
@@ -195,6 +245,8 @@ QString spec() {
         "  {\"op\":\"rename\",\"id\":\"Task_Check\",\"name\":\"Check the order\"}\n"
         "  {\"op\":\"set\",\"id\":\"Task_Check\",\"type\":\"bpmn:serviceTask\",\"parent\":\"Lane_IT\",\"props\":{\"marker\":\"loop\"}}\n"
         "  {\"op\":\"delete\",\"id\":\"Task_Old\"}\n"
+        "  {\"op\":\"color\",\"name\":\"Urgent\",\"value\":\"#E5534B\"}   adds a palette colour, or changes the one of that name; "
+        "\"remove\":true deletes it\n"
         "  {\"op\":\"layout\"}   re-arranges the whole diagram\n"
         "  {\"op\":\"clear\"}    removes everything, to start a new diagram\n"
         "Rules: ids are unique, without spaces. `parent` is the id of a lane, pool (bpmn:participant) or sub-process; "
@@ -206,7 +258,14 @@ QString spec() {
         "Props: events take \"eventDefinition\" (message, timer, error, escalation, signal, conditional, link, "
         "compensate, cancel, terminate, multiple) and \"interrupting\" (false for non-interrupting); activities take "
         "\"marker\" (loop, parallel, sequential); sub-processes take \"collapsed\"; boundary events take "
-        "\"attachedTo\" (activity id); flows take \"default\" and \"conditional\" (true/false).\n"
+        "\"attachedTo\" (activity id); flows take \"default\" and \"conditional\" (true/false). Every element and "
+        "flow takes \"notes\" (free Markdown: background, rules, open questions) and \"data\" (the data it uses "
+        "or produces, one field per line, e.g. \"orderId: string - the shop's order number\"); read them as part "
+        "of the model. Every element and flow also takes \"labels\" (a list of short tags, "
+        "e.g. [\"manual\",\"GDPR\"]) and \"color\" (the id or name of a colour in the palette, listed as \"colors\" "
+        "with the diagram; null takes the colour off; a colour that is not in the palette has to be added first). "
+        "A bpmn:sticker is a sticky note placed on the diagram for the reader: its name is the text, "
+        "\"sticker\" its colour (yellow, green, blue, pink, orange).\n"
         "Element types by group:%1\n").arg(types);
 }
 
@@ -234,6 +293,10 @@ bool load(const QString &path, Diagram &diagram, QString *error) {
     }
     if (diagram.name.isEmpty())
         diagram.name = QFileInfo(path).completeBaseName();
+    // In a project the project's palette counts, not the copy in the file.
+    QVariantList shared;
+    if (Palette::read(Palette::home(path), &shared))
+        diagram.setColors(shared);
     Layout::finishImport(diagram);
     return true;
 }
