@@ -126,6 +126,7 @@ signals:
 private:
     void push();
     void sharePalette();
+    void followPalette();
     void touch();
     void restore(const Diagram &diagram);
     void reparent(const QStringList &ids);

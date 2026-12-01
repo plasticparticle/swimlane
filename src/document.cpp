@@ -2,6 +2,8 @@
 
 #include "history.h"
 
+#include <QTimer>
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
@@ -38,6 +40,23 @@ QString idPrefix(const QString &type) {
 Document::Document(QObject *parent) : QObject(parent) {
     connect(this, &Document::changed, this, &Document::selectedChanged);
     connect(this, &Document::selectionChanged, this, &Document::selectedChanged);
+    // Another window may change the project's palette; this one follows.
+    auto *watch = new QTimer(this);
+    watch->setInterval(2000);
+    connect(watch, &QTimer::timeout, this, &Document::followPalette);
+    watch->start();
+}
+
+void Document::followPalette() {
+    QVariantList shared;
+    if (!Palette::read(Palette::home(m_path), &shared) || shared == m_diagram.meta.value("colors").toList())
+        return;
+    m_diagram.setColors(shared);
+    // Stepping back must not bring the old palette with it.
+    for (auto &earlier : m_undo) earlier.setColors(shared);
+    for (auto &later : m_redo) later.setColors(shared);
+    ++m_revision;
+    emit changed();
 }
 
 QString Document::title() const {

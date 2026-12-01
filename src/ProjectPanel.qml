@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QtQml.Models
 
 // The project: a folder with diagrams and whatever else belongs to the
 // work. Diagrams open here, everything else in the app the desktop uses for
@@ -218,6 +219,7 @@ Rectangle {
                         if (mouse.button === Qt.RightButton) {
                             rowMenu.path = row.modelData.path
                             rowMenu.diagram = row.modelData.kind === "diagram"
+                            rowMenu.versions = project.versions(row.modelData.path)
                             rowMenu.popup()
                         } else if (row.modelData.kind === "diagram") {
                             root.openDiagram(project.absolute(row.modelData.path))
@@ -247,6 +249,7 @@ Rectangle {
         id: rowMenu
         property string path: ""
         property bool diagram: false
+        property var versions: []
         Material.roundedScale: theme.radius
         MenuItem {
             text: qsTr("Open here")
@@ -255,6 +258,30 @@ Rectangle {
             onTriggered: root.openDiagram(project.absolute(rowMenu.path))
         }
         MenuItem { text: qsTr("Open in its own app"); onTriggered: project.openExternally(rowMenu.path) }
+        MenuItem {
+            text: qsTr("Earlier versions…")
+            visible: !rowMenu.diagram && rowMenu.versions.length > 1
+            height: visible ? implicitHeight : 0
+            onTriggered: { noteVersions.path = rowMenu.path; noteVersions.list = rowMenu.versions; noteVersions.popup() }
+        }
         MenuItem { text: qsTr("Move to the trash"); onTriggered: project.trash(rowMenu.path) }
+    }
+    // The kept states of a note; picking one puts it back into the file.
+    Menu {
+        id: noteVersions
+        property string path: ""
+        property var list: []
+        Material.roundedScale: theme.radius
+        MenuItem { enabled: false; text: qsTr("Bring back the version from") }
+        Instantiator {
+            model: noteVersions.list.slice(0, 15)
+            delegate: MenuItem {
+                required property var modelData
+                text: modelData.when
+                onTriggered: project.restoreVersion(noteVersions.path, modelData.id)
+            }
+            onObjectAdded: (index, object) => noteVersions.insertItem(1 + index, object)
+            onObjectRemoved: (index, object) => noteVersions.removeItem(object)
+        }
     }
 }

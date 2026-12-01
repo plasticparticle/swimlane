@@ -41,6 +41,70 @@ Item {
         topPadding: 6
     }
     property bool editingColors: false
+    property bool dataAsText: false
+
+    // The data description is text, one field per line: "name: type -
+    // description". The table is another way to edit the same text.
+    readonly property var dataRows: parseData(sel.data || "")
+    function parseData(text) {
+        const rows = []
+        for (const raw of text.split("\n")) {
+            const line = raw.trim()
+            if (line === "") continue
+            const colon = line.indexOf(":")
+            let name = colon < 0 ? line : line.slice(0, colon).trim()
+            let rest = colon < 0 ? "" : line.slice(colon + 1).trim()
+            let description = ""
+            if (colon < 0 && line.indexOf(" - ") >= 0) { name = line.slice(0, line.indexOf(" - ")).trim(); rest = line.slice(line.indexOf(" - ")) }
+            const dash = rest.indexOf(" - ")
+            if (rest.startsWith("- ")) { description = rest.slice(2).trim(); rest = "" }
+            else if (dash >= 0) { description = rest.slice(dash + 3).trim(); rest = rest.slice(0, dash).trim() }
+            rows.push({ name: name, type: rest, description: description })
+        }
+        return rows
+    }
+    function writeData(rows) {
+        const lines = rows.filter(r => (r.name + r.type + r.description).trim() !== "").map(r =>
+            (r.name.trim() || "?") + (r.type.trim() !== "" ? ": " + r.type.trim() : "")
+            + (r.description.trim() !== "" ? (r.type.trim() !== "" ? " - " : ": - ") + r.description.trim() : ""))
+        if (sel.id) doc.setProp(sel.id, "data", lines.join("\n"))
+    }
+    function setDataCell(index, key, value) {
+        const rows = parseData(sel.data || "")
+        if (index >= rows.length || rows[index][key] === value.trim()) return
+        rows[index][key] = value.replace(/\n/g, " ")
+        writeData(rows)
+    }
+    function removeDataRow(index) {
+        const rows = parseData(sel.data || "")
+        rows.splice(index, 1)
+        writeData(rows)
+    }
+    function addDataRow() {
+        const rows = parseData(sel.data || "")
+        let n = rows.length + 1
+        while (rows.some(r => r.name === "field" + n)) ++n
+        rows.push({ name: "field" + n, type: "string", description: "" })
+        writeData(rows)
+    }
+    component DataCell: TextField {
+        Material.roundedScale: theme.radius
+        Material.containerStyle: Material.Filled
+        topPadding: 4; bottomPadding: 4
+        leftPadding: 8; rightPadding: 6
+        implicitHeight: 30
+        font.pixelSize: 12
+        // Material would float a placeholder into the text at this height.
+        property string hint: ""
+        Text {
+            visible: parent.text === ""
+            x: parent.leftPadding
+            anchors.verticalCenter: parent.verticalCenter
+            text: parent.hint
+            color: ui.faint
+            font.pixelSize: 12
+        }
+    }
 
     ColorDialog {
         id: colorDialog
@@ -494,9 +558,62 @@ Item {
                     font.pixelSize: 11
                     wrapMode: Text.Wrap
                 }
-                Caption { text: qsTr("Data") }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Caption { text: qsTr("Data"); Layout.fillWidth: true }
+                    BarButton {
+                        implicitHeight: 24
+                        text: root.dataAsText ? qsTr("As a table") : qsTr("As text")
+                        onClicked: root.dataAsText = !root.dataAsText
+                    }
+                }
+                // One row per field: name and type, and below what it means.
+                Repeater {
+                    model: root.dataAsText ? [] : root.dataRows
+                    ColumnLayout {
+                        id: fieldRow
+                        required property var modelData
+                        required property int index
+                        Layout.fillWidth: true
+                        spacing: 2
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
+                            DataCell {
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 3
+                                text: fieldRow.modelData.name
+                                hint: qsTr("Field")
+                                font.bold: true
+                                onEditingFinished: root.setDataCell(fieldRow.index, "name", text)
+                            }
+                            DataCell {
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 2
+                                text: fieldRow.modelData.type
+                                hint: qsTr("Type")
+                                font.family: "monospace"
+                                onEditingFinished: root.setDataCell(fieldRow.index, "type", text)
+                            }
+                            BarButton { implicitWidth: 26; text: "✕"; tip: qsTr("Remove this field"); onClicked: root.removeDataRow(fieldRow.index) }
+                        }
+                        DataCell {
+                            Layout.fillWidth: true
+                            Layout.rightMargin: 30
+                            text: fieldRow.modelData.description
+                            hint: qsTr("What it means")
+                            onEditingFinished: root.setDataCell(fieldRow.index, "description", text)
+                        }
+                    }
+                }
+                BarButton {
+                    visible: !root.dataAsText
+                    text: qsTr("+ Add a field")
+                    onClicked: root.addDataRow()
+                }
                 TextArea {
                     id: dataField
+                    visible: root.dataAsText
                     Layout.fillWidth: true
                     Layout.minimumHeight: 72
                     Material.roundedScale: theme.radius
@@ -506,6 +623,7 @@ Item {
                     onEditingFinished: if (root.boundId !== "") doc.setProp(root.boundId, "data", text)
                 }
                 Text {
+                    visible: root.dataAsText
                     Layout.fillWidth: true
                     text: qsTr("The data used or produced here, one field per line, for example: orderId: string - the shop's order number")
                     color: ui.faint

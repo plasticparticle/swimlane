@@ -5,6 +5,8 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
+
+#include "model.h"
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
@@ -60,6 +62,15 @@ public:
     Q_INVOKABLE bool openExternally(const QString &relative) const;
     Q_INVOKABLE bool showFolder() const;
 
+    // The project's other diagrams that hold something matching the
+    // query: {path, name, count, names}. `except` is the open diagram.
+    Q_INVOKABLE QVariantList search(const QString &query, const QString &except) const;
+    // Notes (Markdown and other plain writing) are kept in versions too,
+    // each time one is seen to have changed. Newest first.
+    Q_INVOKABLE QVariantList versions(const QString &relative) const;
+    Q_INVOKABLE bool restoreVersion(const QString &relative, const QString &id);
+    static bool isNote(const QString &path);
+
     static QString kindOf(const QString &path);
 
     // What the assistant is told about the project: the list of files, the
@@ -92,4 +103,7 @@ private:
     QFileSystemWatcher m_watcher;
     QTimer m_rescan;
     mutable QHash<QString, QPair<QDateTime, QString>> m_summaries;
+    mutable QHash<QString, QPair<QDateTime, Diagram>> m_diagrams;
+    QHash<QString, QDateTime> m_noteStamps;
+    QStringList m_notes;
 };

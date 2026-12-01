@@ -1,5 +1,7 @@
 #include "project.h"
 
+#include <QSaveFile>
+
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -56,6 +58,7 @@ Project::Project(bool remember, QObject *parent) : QObject(parent), m_remember(r
     m_rescan.setInterval(250);
     connect(&m_rescan, &QTimer::timeout, this, &Project::refresh);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_rescan.start(); });
+    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_rescan.start(); });
 }
 
 QString Project::name() const { return m_path.isEmpty() ? QString() : QFileInfo(m_path).fileName(); }
@@ -85,6 +88,8 @@ bool Project::openFolder(const QString &path) {
     m_path = info.absoluteFilePath();
     History::setProject(m_path);
     m_summaries.clear();
+    m_diagrams.clear();
+    m_noteStamps.clear();
     if (m_remember) {
         QSettings settings;
         QStringList recent = settings.value("project/recent").toStringList();
@@ -176,6 +181,14 @@ void Project::scan(const QString &dir, int depth) {
         const QString relative = root.relativeFilePath(info.absoluteFilePath());
         const QString kind = kindOf(info.absoluteFilePath());
         m_entries.append({relative, kind, info.size()});
+        // A note that changed since it was last seen gets a version copy.
+        if (isNote(info.absoluteFilePath()) && info.size() <= 512 * 1024) {
+            m_notes << info.absoluteFilePath();
+            if (m_noteStamps.value(relative) != info.lastModified()) {
+                m_noteStamps[relative] = info.lastModified();
+                History::keep(info.absoluteFilePath());
+            }
+        }
         m_files << QVariantMap{{"path", relative}, {"name", info.fileName()}, {"kind", kind}, {"depth", depth},
                                {"size", sizeText(info.size())}, {"folder", false}};
         ++m_count;
@@ -193,6 +206,7 @@ void Project::refresh() {
     m_files.clear();
     m_entries.clear();
     m_dirs.clear();
+    m_notes.clear();
     m_count = 0;
     m_cut = false;
     if (!m_path.isEmpty())
@@ -204,8 +218,14 @@ void Project::refresh() {
 void Project::watch() {
     if (!m_watcher.directories().isEmpty())
         m_watcher.removePaths(m_watcher.directories());
+    if (!m_watcher.files().isEmpty())
+        m_watcher.removePaths(m_watcher.files());
     if (!m_dirs.isEmpty())
         m_watcher.addPaths(m_dirs.mid(0, 400));
+    // An editor that writes into the file leaves the folder untouched, so
+    // the notes are watched one by one as well.
+    if (!m_notes.isEmpty())
+        m_watcher.addPaths(m_notes.mid(0, 300));
 }
 
 QString Project::absolute(const QString &relative) const {
@@ -290,6 +310,74 @@ bool Project::openExternally(const QString &relative) const {
 }
 
 bool Project::showFolder() const { return isOpen() && QDesktopServices::openUrl(QUrl::fromLocalFile(m_path)); }
+
+bool Project::isNote(const QString &path) {
+    static const QStringList suffixes{"md", "markdown", "txt", "rst", "org", "adoc", "csv"};
+    return suffixes.contains(QFileInfo(path).suffix().toLower());
+}
+
+QVariantList Project::versions(const QString &relative) const {
+    return m_path.isEmpty() ? QVariantList() : History::versions(absolute(relative));
+}
+
+bool Project::restoreVersion(const QString &relative, const QString &id) {
+    const QString target = absolute(relative);
+    QFile copy(id);
+    if (m_path.isEmpty() || !isNote(target) || !copy.open(QIODevice::ReadOnly))
+        return false;
+    const QByteArray earlier = copy.readAll();
+    // What is there now stays available as a version of its own.
+    History::keep(target);
+    QSaveFile out(target);
+    if (!out.open(QIODevice::WriteOnly) || out.write(earlier) != earlier.size() || !out.commit()) {
+        emit message(tr("Could not write %1.").arg(relative));
+        return false;
+    }
+    emit message(tr("%1 is back as it was then. What it held just now is kept as a version too.").arg(QFileInfo(target).fileName()));
+    refresh();
+    return true;
+}
+
+QVariantList Project::search(const QString &query, const QString &except) const {
+    QVariantList found;
+    if (m_path.isEmpty() || query.trimmed().isEmpty())
+        return found;
+    for (const Entry &entry : m_entries) {
+        if (entry.kind != "diagram" || entry.size > 8 * 1024 * 1024)
+            continue;
+        const QString path = absolute(entry.relative);
+        if (path == except)
+            continue;
+        const QDateTime stamp = QFileInfo(path).lastModified();
+        auto cached = m_diagrams.find(entry.relative);
+        if (cached == m_diagrams.end() || cached->first != stamp) {
+            Diagram d;
+            QFile file(path);
+            if (file.open(QIODevice::ReadOnly)) {
+                // Only names and notes are wanted, so nothing is arranged.
+                const QByteArray data = file.readAll();
+                if (data.trimmed().startsWith('{')) d = Diagram::fromJson(QJsonDocument::fromJson(data).object());
+                else BpmnIO::load(data, d, nullptr);
+            }
+            QVariantList shared;
+            if (Palette::read(m_path, &shared)) d.setColors(shared);
+            cached = m_diagrams.insert(entry.relative, {stamp, d});
+        }
+        const Diagram &d = cached->second;
+        const QStringList hits = d.find(query);
+        if (hits.isEmpty())
+            continue;
+        QStringList names;
+        for (const QString &id : hits) {
+            const Node *n = d.node(id);
+            const Edge *e = n ? nullptr : d.edge(id);
+            const QString name = (n ? n->name : e ? e->name : QString()).simplified();
+            if (!name.isEmpty() && names.size() < 3) names << name;
+        }
+        found << QVariantMap{{"path", path}, {"name", entry.relative}, {"count", hits.size()}, {"names", names.join(" · ")}};
+    }
+    return found;
+}
 
 QString Project::diagramSummary(const Entry &entry) const {
     const QString path = absolute(entry.relative);

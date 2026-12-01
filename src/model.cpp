@@ -370,11 +370,31 @@ QString Diagram::colorId(const QString &idOrName) const {
 }
 
 QStringList Diagram::find(const QString &query) const {
-    const QStringList words = query.toLower().split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+    // Plain words are looked for everywhere; label:x and color:x ask for
+    // exactly that label or colour. Quotes keep words together.
+    QStringList words, wantLabels, wantColors;
+    static const QRegularExpression token("(?:(\\w+):)?(?:\"([^\"]*)\"|(\\S+))");
+    auto it = token.globalMatch(query.toLower());
+    while (it.hasNext()) {
+        const auto m = it.next();
+        const QString key = m.captured(1), value = m.captured(2).isEmpty() ? m.captured(3) : m.captured(2);
+        if (value.isEmpty()) continue;
+        if (key == "label") wantLabels << value;
+        else if (key == "color" || key == "colour") wantColors << value;
+        else words << (key.isEmpty() ? value : key + ":" + value);
+    }
     QStringList hits;
-    if (words.isEmpty())
+    if (words.isEmpty() && wantLabels.isEmpty() && wantColors.isEmpty())
         return hits;
     auto matches = [&](const QString &name, const QString &type, const QVariantMap &props) {
+        for (const QString &want : wantLabels) {
+            bool has = false;
+            for (const QString &label : Types::labelsOf(props)) has |= label.toLower() == want;
+            if (!has) return false;
+        }
+        for (const QString &want : wantColors)
+            if (colorName(props).toLower() != want && props.value("color").toString().toLower() != want)
+                return false;
         const QString hay = (name + '\n' + Types::label(type) + '\n' + props.value("notes").toString() + '\n'
                              + props.value("data").toString() + '\n' + Types::labelsOf(props).join('\n') + '\n'
                              + colorName(props)).toLower();

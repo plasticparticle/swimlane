@@ -139,6 +139,9 @@ ApplicationWindow {
         chat.focusInput()
     }
 
+    // Coming back from another app: a note may have been edited there.
+    onActiveChanged: if (active && project.open) project.refresh()
+
     onClosing: (close) => {
         if (doc.dirty && !closing) {
             close.accepted = false
@@ -576,7 +579,7 @@ ApplicationWindow {
                         anchors.top: parent.top
                         anchors.right: parent.right
                         anchors.margins: 12
-                        width: Math.min(460, canvasArea.width - 24)
+                        width: Math.min(540, canvasArea.width - 24)
                         height: 44
                         radius: Math.min(6, theme.radius + 2)
                         color: ui.field
@@ -607,9 +610,124 @@ ApplicationWindow {
                                 color: canvas.hits.length === 0 ? ui.muted : ui.soft
                                 font.pixelSize: 12
                             }
+                            BarButton {
+                                text: qsTr("Filter")
+                                tip: qsTr("Show only what has a certain label or colour")
+                                onClicked: filterMenu.popup(this, 0, height)
+                                Menu {
+                                    id: filterMenu
+                                    Material.roundedScale: theme.radius
+                                    function add(token) {
+                                        const now = searchField.text.trim()
+                                        if (now.split(" ").indexOf(token) < 0 && now.indexOf(token) < 0)
+                                            searchField.text = now === "" ? token : now + " " + token
+                                        searchField.forceActiveFocus()
+                                    }
+                                    function quoted(value) { return value.indexOf(" ") >= 0 ? '"' + value + '"' : value }
+                                    MenuItem { enabled: false; text: doc.knownLabels.length > 0 ? qsTr("Labels") : qsTr("No labels in this diagram yet") }
+                                    Instantiator {
+                                        model: doc.knownLabels
+                                        delegate: MenuItem {
+                                            required property string modelData
+                                            text: modelData
+                                            onTriggered: filterMenu.add("label:" + filterMenu.quoted(modelData))
+                                        }
+                                        onObjectAdded: (index, object) => filterMenu.insertItem(1 + index, object)
+                                        onObjectRemoved: (index, object) => filterMenu.removeItem(object)
+                                    }
+                                    MenuSeparator {}
+                                    MenuItem { enabled: false; text: qsTr("Colours") }
+                                    Instantiator {
+                                        model: doc.colors
+                                        delegate: MenuItem {
+                                            id: colourItem
+                                            required property var modelData
+                                            text: modelData.name
+                                            icon.color: "transparent"
+                                            indicator: Rectangle {
+                                                x: parent.width - 28; anchors.verticalCenter: parent.verticalCenter
+                                                width: 14; height: 14; radius: 7; color: colourItem.modelData.color
+                                            }
+                                            onTriggered: filterMenu.add("color:" + filterMenu.quoted(modelData.name))
+                                        }
+                                        onObjectAdded: (index, object) => filterMenu.addItem(object)
+                                        onObjectRemoved: (index, object) => filterMenu.removeItem(object)
+                                    }
+                                }
+                            }
                             BarButton { implicitWidth: 26; text: "↑"; tip: qsTr("Previous hit"); enabled: canvas.hits.length > 0; onClicked: win.nextHit(-1) }
                             BarButton { implicitWidth: 26; text: "↓"; tip: qsTr("Next hit (Enter)"); enabled: canvas.hits.length > 0; onClicked: win.nextHit(1) }
                             BarButton { implicitWidth: 26; text: "✕"; tip: qsTr("Close the search (Esc)"); onClicked: win.closeSearch() }
+                        }
+                    }
+
+                    // The same search in the project's other diagrams.
+                    Rectangle {
+                        id: elsewhere
+                        readonly property var found: win.searchVisible && project.open && searchField.text.trim() !== ""
+                                                     ? (project.fileCount, project.search(searchField.text, doc.filePath)) : []
+                        visible: found.length > 0
+                        z: 6
+                        anchors.top: searchBar.bottom
+                        anchors.topMargin: 6
+                        anchors.right: searchBar.right
+                        width: searchBar.width
+                        height: Math.min(elsewhereColumn.height + 16, canvasArea.height - 90)
+                        clip: true
+                        radius: searchBar.radius
+                        color: ui.field
+                        border.color: ui.pressed
+                        Column {
+                            id: elsewhereColumn
+                            x: 8
+                            y: 8
+                            width: parent.width - 16
+                            spacing: 2
+                            Text {
+                                text: qsTr("In other diagrams of the project")
+                                color: ui.muted
+                                font.pixelSize: 11
+                                font.capitalization: Font.AllUppercase
+                                font.letterSpacing: 0.6
+                                leftPadding: 6
+                                bottomPadding: 4
+                            }
+                            Repeater {
+                                model: elsewhere.found.slice(0, 8)
+                                Rectangle {
+                                    id: other
+                                    required property var modelData
+                                    width: elsewhereColumn.width
+                                    height: 40
+                                    radius: Math.min(4, theme.radius)
+                                    color: otherArea.containsMouse ? ui.hover : "transparent"
+                                    Column {
+                                        x: 6
+                                        width: parent.width - 12
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        Text {
+                                            width: parent.width
+                                            text: other.modelData.name + "  ·  " + qsTr("%n hit(s)", "", other.modelData.count)
+                                            color: ui.text
+                                            font.pixelSize: 13
+                                            elide: Text.ElideMiddle
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            text: other.modelData.names
+                                            color: ui.faint
+                                            font.pixelSize: 11
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: otherArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        onClicked: { win.pendingPath = other.modelData.path; win.guard("openFile") }
+                                    }
+                                }
+                            }
                         }
                     }
 

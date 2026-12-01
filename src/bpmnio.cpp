@@ -353,6 +353,20 @@ struct Saver {
 
     // Notes and the data description, written before everything else as
     // the schema wants documentation to come first.
+    // The same colour once more in the two forms other BPMN tools read
+    // (bpmn.io's, and the one from the BPMN-in-Color proposal).
+    QString foreignColor(const QVariantMap &props, bool shape) {
+        const QColor c = d.colorOf(props);
+        if (!c.isValid())
+            return {};
+        QString text = " bioc:stroke=\"" + c.name() + "\" color:border-color=\"" + c.name() + "\"";
+        if (shape) {
+            const QColor fill = QColor::fromRgbF(1 + (c.redF() - 1) * 0.18, 1 + (c.greenF() - 1) * 0.18, 1 + (c.blueF() - 1) * 0.18);
+            text += " bioc:fill=\"" + fill.name() + "\" color:background-color=\"" + fill.name() + "\"";
+        }
+        return text;
+    }
+
     QString swim(const QVariantMap &props) {
         QString text;
         if (props.contains("sticker")) text += " swim:sticker=\"" + esc(props.value("sticker").toString()) + "\"";
@@ -560,6 +574,15 @@ struct Saver {
             rootAttrs << QVariant(QVariantList{"swim:palette", QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(d.colors())).toJson(QJsonDocument::Compact))});
         }
         for (const auto &v : rootAttrs) declared |= v.toList().value(0).toString() == "xmlns:swim";
+        bool colored = false, bioc = false, omg = false;
+        for (const auto &e : d.edges) colored |= d.colorOf(e.props).isValid();
+        for (const auto &n : d.nodes) colored |= d.colorOf(n.props).isValid();
+        for (const auto &v : rootAttrs) {
+            bioc |= v.toList().value(0).toString() == "xmlns:bioc";
+            omg |= v.toList().value(0).toString() == "xmlns:color";
+        }
+        if (colored && !bioc) rootAttrs << QVariant(QVariantList{"xmlns:bioc", "http://bpmn.io/schema/bpmn/biocolor/1.0"});
+        if (colored && !omg) rootAttrs << QVariant(QVariantList{"xmlns:color", "http://www.omg.org/spec/BPMN/non-normative/color/1.0"});
         if (docked && !declared) rootAttrs << QVariant(QVariantList{"xmlns:swim", "https://swimlane.app/ns/1"});
 
         out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<" + p + "definitions";
@@ -613,6 +636,7 @@ struct Saver {
                 head += QString(" isHorizontal=\"%1\"").arg(n.props.value("horizontal", true).toBool() ? "true" : "false");
             if (Types::isSubProcess(n.type) && !n.props.value("collapsed").toBool()) head += " isExpanded=\"true\"";
             if (n.type == "bpmn:exclusiveGateway") head += " isMarkerVisible=\"true\"";
+            head += foreignColor(n.props, true);
             line(3, head + ">");
             line(4, "<" + dc + ":Bounds x=\"" + num(n.rect.x()) + "\" y=\"" + num(n.rect.y()) + "\" width=\""
                         + num(n.rect.width()) + "\" height=\"" + num(n.rect.height()) + "\" />");
@@ -633,7 +657,7 @@ struct Saver {
                 docking += " swim:sourceAnchor=\"" + e.props.value("sourceSide").toString() + ":" + num(e.props.value("sourceAt", 0.5).toDouble()) + "\"";
             if (e.props.contains("targetSide"))
                 docking += " swim:targetAnchor=\"" + e.props.value("targetSide").toString() + ":" + num(e.props.value("targetAt", 0.5).toDouble()) + "\"";
-            line(3, "<" + di + ":BPMNEdge id=\"" + esc(e.id) + "_di\" bpmnElement=\"" + esc(e.id) + "\"" + docking + ">");
+            line(3, "<" + di + ":BPMNEdge id=\"" + esc(e.id) + "_di\" bpmnElement=\"" + esc(e.id) + "\"" + docking + foreignColor(e.props, false) + ">");
             for (const auto &pt : e.points)
                 line(4, "<" + ddi + ":waypoint x=\"" + num(pt.x()) + "\" y=\"" + num(pt.y()) + "\" />");
             line(3, "</" + di + ":BPMNEdge>");

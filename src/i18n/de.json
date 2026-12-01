@@ -299,5 +299,18 @@
   "Next hit (Enter)": "Nächster Treffer (Enter)",
   "Close the search (Esc)": "Suche schließen (Esc)",
   "In a project, all its diagrams share this palette; otherwise it is saved with the diagram. Click a dot to change its colour.": "In einem Projekt teilen sich alle Diagramme diese Palette; sonst wird sie mit dem Diagramm gespeichert. Ein Klick auf einen Punkt ändert dessen Farbe.",
-  "Add, rename, change, or delete the colours of the palette": "Farben der Palette hinzufügen, umbenennen, ändern oder löschen"
+  "Add, rename, change, or delete the colours of the palette": "Farben der Palette hinzufügen, umbenennen, ändern oder löschen",
+  "Filter": "Filter",
+  "Show only what has a certain label or colour": "Nur zeigen, was ein bestimmtes Label oder eine bestimmte Farbe hat",
+  "No labels in this diagram yet": "In diesem Diagramm gibt es noch keine Labels",
+  "As a table": "Als Tabelle",
+  "As text": "Als Text",
+  "Field": "Feld",
+  "What it means": "Was es bedeutet",
+  "Remove this field": "Dieses Feld entfernen",
+  "+ Add a field": "+ Feld hinzufügen",
+  "In other diagrams of the project": "In anderen Diagrammen des Projekts",
+  "Earlier versions…": "Frühere Versionen…",
+  "Bring back the version from": "Version zurückholen vom",
+  "%1 is back as it was then. What it held just now is kept as a version too.": "%1 ist wieder wie damals. Der Stand von eben bleibt ebenfalls als Version erhalten."
 }

@@ -852,6 +852,59 @@ private slots:
         QCOMPARE(doc.colors().first().toMap().value("name").toString(), QString("Red"));
     }
 
+    void searchFiltersByLabelAndColourAndAcrossTheProject()
+    {
+        QTemporaryDir dir;
+        write(dir.path() + "/a.bpmn", kBare);
+        write(dir.path() + "/b.bpmn", kBare);
+        write(dir.path() + "/roles.md", "first");
+        Project project(false);
+        QVERIFY(project.openFolder(dir.path()));
+        Document doc;
+        QVERIFY(doc.open(dir.path() + "/a.bpmn"));
+        QString taskId;
+        for (const auto &n : doc.diagram().nodes)
+            if (Types::isActivity(n.type)) { taskId = n.id; break; }
+        doc.addLabel(taskId, "needs review, review");
+        doc.setSelection({taskId});
+        doc.colorSelection("red");
+        // A plain word matches inside labels, the filter only the whole label.
+        QCOMPARE(doc.diagram().find("review").size(), 1);
+        QCOMPARE(doc.diagram().find("label:review"), QStringList({taskId}));
+        QCOMPARE(doc.diagram().find("label:\"needs review\" color:red"), QStringList({taskId}));
+        QVERIFY(doc.diagram().find("label:needs").isEmpty());
+        QVERIFY(doc.diagram().find("color:blue").isEmpty());
+        QVERIFY(doc.save());
+        // Other BPMN tools find the colour in their own attributes.
+        QFile saved(dir.path() + "/a.bpmn");
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const QByteArray xml = saved.readAll();
+        QVERIFY(xml.contains("bioc:stroke=\"#e5534b\""));
+        QVERIFY(xml.contains("xmlns:bioc") && xml.contains("color:border-color"));
+
+        // From the other diagram, the project search finds it.
+        QVERIFY(doc.open(dir.path() + "/b.bpmn"));
+        QVERIFY(doc.diagram().find("label:review").isEmpty());
+        project.refresh();
+        const QVariantList found = project.search("label:review", doc.filePath());
+        QCOMPARE(found.size(), 1);
+        QCOMPARE(found.first().toMap().value("name").toString(), QString("a.bpmn"));
+        QCOMPARE(found.first().toMap().value("count").toInt(), 1);
+
+        // A note keeps its earlier states, and one can be brought back.
+        QCOMPARE(project.versions("roles.md").size(), 1);
+        QTest::qWait(20);
+        write(dir.path() + "/roles.md", "second, longer");
+        project.refresh();
+        const QVariantList versions = project.versions("roles.md");
+        QCOMPARE(versions.size(), 2);
+        QVERIFY(project.restoreVersion("roles.md", versions.last().toMap().value("id").toString()));
+        QFile note(dir.path() + "/roles.md");
+        QVERIFY(note.open(QIODevice::ReadOnly));
+        QCOMPARE(note.readAll(), QByteArray("first"));
+        project.close();
+    }
+
     void themeFallsBack()
     {
         QTemporaryDir dir;
