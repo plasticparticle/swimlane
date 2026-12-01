@@ -297,6 +297,30 @@ int Canvas::edgeEndAt(const QPointF &p) const {
     return -1;
 }
 
+// The stretch of the selected flow under the pointer, or -1.
+int Canvas::segmentAt(const QPointF &p) const {
+    const Edge *e = selectedEdge();
+    if (!e || e->type == "bpmn:association" || e->type.startsWith("bpmn:data"))
+        return -1;
+    const double slack = 6 / m_zoom;
+    for (int i = 0; i + 1 < e->points.size(); ++i)
+        if (distanceToSegment(p, e->points[i], e->points[i + 1]) <= slack)
+            return i;
+    return -1;
+}
+
+const Node *Canvas::selectedLane() const {
+    if (!m_doc || m_doc->selection().size() != 1)
+        return nullptr;
+    const Node *n = m_doc->diagram().node(m_doc->selection().first());
+    return n && n->type == "bpmn:lane" && !n->hidden() && n->props.value("horizontal", true).toBool() ? n : nullptr;
+}
+
+bool Canvas::laneHandleAt(const QPointF &p) const {
+    const Node *lane = selectedLane();
+    return lane && std::abs(p.y() - lane->rect.bottom()) <= 7 / m_zoom && p.x() >= lane->rect.left() && p.x() <= lane->rect.right();
+}
+
 void Canvas::mousePressEvent(QMouseEvent *event) {
     forceActiveFocus();
     if (!m_doc) return;
@@ -328,6 +352,17 @@ void Canvas::mousePressEvent(QMouseEvent *event) {
     if (const int end = edgeEndAt(m_pressScene); end >= 0) {
         m_mode = Mode::EdgeEnd;
         m_doc->beginEdgeEnd(m_doc->selection().first(), end == 0);
+        return;
+    }
+    if (const int segment = segmentAt(m_pressScene); segment >= 0) {
+        m_mode = Mode::Segment;
+        m_doc->beginSegment(m_doc->selection().first(), segment);
+        return;
+    }
+    if (laneHandleAt(m_pressScene)) {
+        m_mode = Mode::Lane;
+        m_resizeStart = selectedLane()->rect;
+        m_doc->beginResize(selectedLane()->id);
         return;
     }
     m_handle = handleAt(m_pressScene);
@@ -385,6 +420,10 @@ void Canvas::mouseMoveEvent(QMouseEvent *event) {
         if (m_handle == 0 || m_handle == 1) r.setTop(std::min(r.top() + d.y(), r.bottom() - 30));
         else r.setBottom(std::max(r.bottom() + d.y(), r.top() + 30));
         m_doc->resizeTo(r);
+    } else if (m_mode == Mode::Segment) {
+        m_doc->dragSegment(scene(event->position()), !free);
+    } else if (m_mode == Mode::Lane) {
+        m_doc->resizeLane(m_doc->selection().value(0), m_resizeStart.height() + snap(delta.y() / m_zoom));
     } else if (m_mode == Mode::EdgeEnd) {
         const QPointF p = scene(event->position());
         m_doc->dragEdgeEnd(p, nodeAt(p, true), 12 / m_zoom);
@@ -407,6 +446,10 @@ void Canvas::mouseReleaseEvent(QMouseEvent *event) {
         }
     } else if (mode == Mode::EdgeEnd) {
         m_doc->endEdgeEnd();
+    } else if (mode == Mode::Segment) {
+        m_doc->endSegment();
+    } else if (mode == Mode::Lane) {
+        m_doc->beginResize(QString());
     } else if (mode == Mode::Pan && !m_dragged && event->button() == Qt::LeftButton) {
         m_doc->clearSelection();
     } else if (mode == Mode::Lasso && m_dragged) {
@@ -441,7 +484,12 @@ void Canvas::hoverMoveEvent(QHoverEvent *event) {
     const QPointF p = scene(m_cursor);
     const QString now = m_connectFrom.isEmpty() ? hit(p) : nodeAt(p, true);
     const int handle = handleAt(p);
+    const int segment = edgeEndAt(p) >= 0 ? -1 : segmentAt(p);
     if (edgeEndAt(p) >= 0) setCursor(Qt::SizeAllCursor);
+    else if (segment >= 0) {
+        const Edge *e = selectedEdge();
+        setCursor(std::abs(e->points[segment].y() - e->points[segment + 1].y()) < 0.5 ? Qt::SizeVerCursor : Qt::SizeHorCursor);
+    } else if (laneHandleAt(p)) setCursor(Qt::SizeVerCursor);
     else if (handle >= 0) setCursor(handle % 2 == 0 ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
     else if (!m_connectFrom.isEmpty()) setCursor(Qt::CrossCursor);
     else if (!now.isEmpty()) setCursor(Qt::PointingHandCursor);
@@ -593,6 +641,28 @@ void Canvas::paint(QPainter *p) {
         const double r = 5.5 / m_zoom;
         p->drawEllipse(e->points.first(), r, r);
         p->drawEllipse(e->points.last(), r, r);
+        // A small bar on every stretch that can be dragged sideways.
+        if (e->type != "bpmn:association" && !e->type.startsWith("bpmn:data")) {
+            p->setBrush(style.background);
+            QPen bar(accent, 1.4);
+            bar.setCosmetic(true);
+            p->setPen(bar);
+            for (int i = 0; i + 1 < e->points.size(); ++i) {
+                const QLineF part(e->points[i], e->points[i + 1]);
+                if (part.length() < 28 / m_zoom) continue;
+                const bool flat = std::abs(part.dy()) < 0.5;
+                const double w = (flat ? 7 : 2.5) / m_zoom, hgt = (flat ? 2.5 : 7) / m_zoom;
+                p->drawRoundedRect(QRectF(part.center().x() - w, part.center().y() - hgt, 2 * w, 2 * hgt), 2 / m_zoom, 2 / m_zoom);
+            }
+        }
+    }
+    if (const Node *lane = selectedLane(); lane && m_mode != Mode::Move) {
+        QPen pen(accent, 1.5);
+        pen.setCosmetic(true);
+        p->setPen(pen);
+        p->setBrush(style.background);
+        const double w = 14 / m_zoom, hgt = 3.5 / m_zoom;
+        p->drawRoundedRect(QRectF(lane->rect.center().x() - w, lane->rect.bottom() - hgt, 2 * w, 2 * hgt), 2 / m_zoom, 2 / m_zoom);
     }
     if (!m_connectFrom.isEmpty()) {
         drawPorts(d.node(m_connectFrom));

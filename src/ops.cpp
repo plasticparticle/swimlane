@@ -57,7 +57,7 @@ Result apply(Diagram &d, const QJsonArray &ops) {
     bool layout = false;
     int visibleBefore = 0;
     for (const auto &n : d.nodes) visibleBefore += !n.hidden();
-    QStringList unplaced, newEdges;
+    QStringList unplaced, newEdges, refold;
     QSet<QString> moved;
     auto fail = [&](int index, const QString &message) {
         result.errors << QString("#%1: %2").arg(index + 1).arg(message);
@@ -129,6 +129,10 @@ Result apply(Diagram &d, const QJsonArray &ops) {
             }
             const QString problem = mergeProps(d, n ? n->props : e->props, o.value("props").toObject());
             if (!problem.isEmpty()) fail(i, problem);
+            // Opening or closing a sub-process rearranges what is in it.
+            if (n && Types::isSubProcess(n->type) && o.value("props").toObject().contains("collapsed")) {
+                refold << id;
+            }
             if (n && o.contains("parent")) {
                 const QString parent = o.value("parent").toString();
                 if (!parent.isEmpty() && (!d.node(parent) || parent == id)) { fail(i, "parent \"" + parent + "\" does not exist"); continue; }
@@ -187,6 +191,13 @@ Result apply(Diagram &d, const QJsonArray &ops) {
         for (auto &e : d.edges)
             if ((newEdges.contains(e.id) && e.points.size() < 2) || moved.contains(e.source) || moved.contains(e.target))
                 Layout::routeEdge(d, e);
+    }
+    // Last, once everything has its place.
+    for (const QString &id : refold) {
+        const Node *n = d.node(id);
+        if (!n) continue;
+        if (n->props.value("collapsed").toBool()) Layout::closeSubProcess(d, id);
+        else Layout::openSubProcess(d, id);
     }
     return result;
 }
@@ -257,7 +268,7 @@ QString spec() {
         "Deleting an element deletes its flows.\n"
         "Props: events take \"eventDefinition\" (message, timer, error, escalation, signal, conditional, link, "
         "compensate, cancel, terminate, multiple) and \"interrupting\" (false for non-interrupting); activities take "
-        "\"marker\" (loop, parallel, sequential); sub-processes take \"collapsed\"; boundary events take "
+        "\"marker\" (loop, parallel, sequential); sub-processes take \"collapsed\" (false opens one up and arranges its steps inside, true closes it); boundary events take "
         "\"attachedTo\" (activity id); flows take \"default\" and \"conditional\" (true/false). Every element and "
         "flow takes \"notes\" (free Markdown: background, rules, open questions) and \"data\" (the data it uses "
         "or produces, one field per line, e.g. \"orderId: string - the shop's order number\"); read them as part "

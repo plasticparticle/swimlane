@@ -333,7 +333,7 @@ void routeEdges(Diagram &d, const QVector<int> &edges) {
 
 // Makes a pool or lane taller and moves everything beneath it down, so a
 // new step never ends up outside the lane it belongs to.
-static void growDown(Diagram &d, const QString &containerId, double amount) {
+void growDown(Diagram &d, const QString &containerId, double amount) {
     const double line = d.node(containerId)->rect.bottom();
     QSet<QString> above;
     for (const Node *up = d.node(containerId); up; up = d.node(up->parent))
@@ -417,6 +417,124 @@ void placeNew(Diagram &d, const QStringList &ids) {
 
 // Shapes stay where they are; every flow is drawn afresh. Short flows go
 // first and get the direct ways, messages between pools come last.
+void openSubProcess(Diagram &d, const QString &id) {
+    Node *host = d.node(id);
+    if (!host || !Types::isSubProcess(host->type))
+        return;
+    host->props.remove("collapsed");
+    QVector<int> inside, attached;
+    for (int i = 0; i < d.nodes.size(); ++i) {
+        Node &n = d.nodes[i];
+        if (n.parent != id)
+            continue;
+        n.props.remove("hidden");
+        // What is nested deeper stays closed until it is opened itself.
+        if (Types::isSubProcess(n.type)) n.props["collapsed"] = true;
+        const TypeInfo *info = Types::info(n.type);
+        const bool placed = n.rect.width() > 0;
+        if (!placed || Types::isSubProcess(n.type)) n.rect.setSize(info ? QSizeF(info->w, info->h) : QSizeF(100, 80));
+        (n.type == "bpmn:boundaryEvent" ? attached : inside) << i;
+    }
+    const QRectF old = d.node(id)->rect;
+    // Left to right in the order of the flow: each step one column after
+    // the latest step that leads to it.
+    QHash<QString, int> column;
+    for (int i : inside) column[d.nodes[i].id] = 0;
+    for (int round = 0; round < inside.size(); ++round) {
+        bool changed = false;
+        for (const auto &e : d.edges) {
+            if (Types::isAuxEdge(e.type) || !column.contains(e.source) || !column.contains(e.target) || e.source == e.target)
+                continue;
+            if (column[e.target] < column[e.source] + 1 && column[e.source] + 1 < inside.size()) {
+                column[e.target] = column[e.source] + 1;
+                changed = true;
+            }
+        }
+        if (!changed) break;
+    }
+    int columns = 0;
+    for (int c : column) columns = std::max(columns, c + 1);
+    QVector<double> width(columns, 0), height(columns, 0);
+    for (int i : inside) {
+        const int c = column[d.nodes[i].id];
+        width[c] = std::max(width[c], d.nodes[i].rect.width());
+        height[c] += d.nodes[i].rect.height() + 30;
+    }
+    double tallest = 0;
+    for (double h : height) tallest = std::max(tallest, h - 30);
+    double x = old.left() + 40;
+    for (int c = 0; c < columns; ++c) {
+        double y = old.top() + 50 + (tallest - (height[c] - 30)) / 2;
+        for (int i : inside) {
+            Node &n = d.nodes[i];
+            if (column[n.id] != c) continue;
+            n.rect.moveTopLeft(QPointF(x + (width[c] - n.rect.width()) / 2, y));
+            y += n.rect.height() + 30;
+        }
+        x += width[c] + 50;
+    }
+    QHash<QString, int> perHost;
+    for (int i : attached) {
+        Node &n = d.nodes[i];
+        if (const Node *on = d.node(n.props.value("attachedTo").toString()))
+            n.rect.moveCenter(QPointF(on->rect.left() + 30 + perHost[on->id]++ * 44, on->rect.bottom()));
+    }
+    const QSizeF size(std::max(220.0, x - 50 + 40 - old.left()), std::max(140.0, tallest + 50 + 40));
+    const double dx = size.width() - old.width();
+    d.node(id)->rect.setSize(size);
+
+    // Make room: what stood to the right moves over, frames grow.
+    QSet<QString> keep{id};
+    for (const QString &in : d.descendants(id)) keep.insert(in);
+    QSet<QString> frames;
+    for (const Node *up = d.node(d.node(id)->parent); up; up = d.node(up->parent)) frames.insert(up->id);
+    if (dx > 0) {
+        for (auto &n : d.nodes) {
+            if (keep.contains(n.id)) continue;
+            if (Types::isContainer(n.type)) {
+                if (n.rect.right() >= old.right()) n.rect.setRight(n.rect.right() + dx);
+            } else if (n.rect.left() >= old.right() - 0.5) {
+                n.rect.translate(dx, 0);
+            }
+        }
+    }
+    const Node *frame = d.node(d.node(id)->parent);
+    if (frame && d.node(id)->rect.bottom() + 20 > frame->rect.bottom()) {
+        // The frame grows around the sub-process; its inside, which may
+        // already reach below the old frame, stays where it was put.
+        QHash<QString, QRectF> put;
+        for (const QString &in : keep) put[in] = d.node(in)->rect;
+        growDown(d, frame->id, d.node(id)->rect.bottom() + 20 - frame->rect.bottom());
+        for (auto it = put.begin(); it != put.end(); ++it) d.node(it.key())->rect = it.value();
+    }
+    else if (!frame) {
+        const double dy = d.node(id)->rect.bottom() - old.bottom();
+        for (auto &n : d.nodes)
+            if (dy > 0 && !keep.contains(n.id) && n.rect.top() >= old.bottom() - 0.5)
+                n.rect.translate(0, dy);
+    }
+    for (auto &e : d.edges) e.props.remove("route");
+    rerouteAll(d);
+}
+
+void closeSubProcess(Diagram &d, const QString &id) {
+    Node *host = d.node(id);
+    if (!host || !Types::isSubProcess(host->type))
+        return;
+    host->props["collapsed"] = true;
+    const TypeInfo *info = Types::info(host->type);
+    host->rect.setSize(info ? QSizeF(info->w, info->h) : QSizeF(100, 80));
+    for (const QString &in : d.descendants(id))
+        if (Node *n = d.node(in)) n->props["hidden"] = true;
+    QVector<int> touched;
+    for (int i = 0; i < d.edges.size(); ++i)
+        if (d.edges[i].source == id || d.edges[i].target == id) {
+            d.edges[i].props.remove("route");
+            touched << i;
+        }
+    if (!touched.isEmpty()) rerouteAll(d, touched);
+}
+
 void rerouteAll(Diagram &d, const QVector<int> &only) {
     QVector<int> list;
     for (int i = 0; i < d.edges.size(); ++i)

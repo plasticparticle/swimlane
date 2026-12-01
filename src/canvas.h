@@ -80,7 +80,7 @@ protected:
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
 
 private:
-    enum class Mode { Idle, Pan, Move, Resize, Lasso, EdgeEnd };
+    enum class Mode { Idle, Pan, Move, Resize, Lasso, EdgeEnd, Segment, Lane };
 
     QPointF scene(const QPointF &item) const { return (item - m_offset) / m_zoom; }
     QString nodeAt(const QPointF &scenePoint, bool wholePools) const;
@@ -88,6 +88,9 @@ private:
     QString hit(const QPointF &scenePoint) const;
     int handleAt(const QPointF &scenePoint) const;
     int edgeEndAt(const QPointF &scenePoint) const;
+    int segmentAt(const QPointF &scenePoint) const;
+    const Node *selectedLane() const;
+    bool laneHandleAt(const QPointF &scenePoint) const;
     const Edge *selectedEdge() const;
     const QHash<QString, QRectF> &labels() const;
     const Node *resizable() const;

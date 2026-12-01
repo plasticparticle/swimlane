@@ -94,6 +94,8 @@ public:
     Q_INVOKABLE void paste(double x, double y);
     Q_INVOKABLE void autoLayout();
     Q_INVOKABLE void resetRoute(const QString &edgeId);
+    // Opens a sub-process up to show its steps, or closes it again.
+    Q_INVOKABLE void setCollapsed(const QString &id, bool collapsed);
     Q_INVOKABLE void rerouteFlows();
     Q_INVOKABLE QString nameOf(const QString &id) const;
     Q_INVOKABLE QVariantList palette(const QString &notation) const;
@@ -112,6 +114,13 @@ public:
     void beginEdgeEnd(const QString &edgeId, bool sourceEnd);
     void dragEdgeEnd(const QPointF &point, const QString &over, double snap);
     void endEdgeEnd();
+    // Moves one stretch of a flow sideways; the flow then keeps the path
+    // it was given until it is handed back to automatic routing.
+    void beginSegment(const QString &edgeId, int index);
+    void dragSegment(const QPointF &point, bool snap);
+    void endSegment();
+    // Makes one lane taller or lower from its lower edge.
+    void resizeLane(const QString &id, double height);
     void beginResize(const QString &id);
     void resizeTo(const QRectF &rect);
 
@@ -146,6 +155,9 @@ private:
     bool m_moved = false;
     QString m_endEdge;
     bool m_endSource = false;
+    QString m_segEdge;
+    int m_segIndex = -1;
+    QVector<QPointF> m_segStart;
     QString m_resizeId;
     QRectF m_resizeStart;
 

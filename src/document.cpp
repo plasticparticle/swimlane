@@ -2,6 +2,7 @@
 
 #include "history.h"
 
+#include <QLineF>
 #include <QTimer>
 
 #include <QCoreApplication>
@@ -303,6 +304,9 @@ QVariantMap Document::selected() const {
         info["interrupting"] = n->props.value("interrupting", true).toBool();
         info["marker"] = n->props.value("marker").toString();
         info["container"] = Types::isContainer(n->type);
+        info["isSubProcess"] = Types::isSubProcess(n->type);
+        info["collapsed"] = n->props.value("collapsed").toBool();
+        info["insideCount"] = Types::isSubProcess(n->type) ? int(m_diagram.descendants(n->id).size()) : 0;
         info["x"] = std::round(n->rect.x());
         info["y"] = std::round(n->rect.y());
         info["w"] = std::round(n->rect.width());
@@ -320,7 +324,7 @@ QVariantMap Document::selected() const {
         info["isSequenceFlow"] = e->type == "bpmn:sequenceFlow";
         info["default"] = e->props.value("default").toBool();
         info["conditional"] = e->props.value("conditional").toBool();
-        info["pinned"] = e->props.contains("sourceSide") || e->props.contains("targetSide");
+        info["pinned"] = e->props.contains("sourceSide") || e->props.contains("targetSide") || e->props.contains("route");
         info["from"] = nameOf(e->source).isEmpty() ? e->source : nameOf(e->source);
         info["to"] = nameOf(e->target).isEmpty() ? e->target : nameOf(e->target);
     }
@@ -940,6 +944,111 @@ void Document::resizeTo(const QRectF &rect) {
     touch();
 }
 
+void Document::beginSegment(const QString &edgeId, int index) {
+    const Edge *e = m_diagram.edge(edgeId);
+    const bool ok = e && index >= 0 && index + 1 < e->points.size() && e->type != "bpmn:association" && !e->type.startsWith("bpmn:data");
+    m_segEdge = ok ? edgeId : QString();
+    m_segIndex = index;
+    m_segStart = ok ? e->points : QVector<QPointF>();
+    m_moved = false;
+}
+
+void Document::dragSegment(const QPointF &point, bool snap) {
+    const Edge *edge = m_diagram.edge(m_segEdge);
+    const Node *s = edge ? m_diagram.node(edge->source) : nullptr, *t = edge ? m_diagram.node(edge->target) : nullptr;
+    if (!edge || !s || !t)
+        return;
+    QVector<QPointF> pts = m_segStart;
+    const int i = m_segIndex, last = pts.size() - 1;
+    const QPointF a = pts[i], b = pts[i + 1];
+    const bool horizontal = std::abs(a.y() - b.y()) < 0.5 && std::abs(a.x() - b.x()) >= 0.5;
+    const bool vertical = std::abs(a.x() - b.x()) < 0.5 && std::abs(a.y() - b.y()) >= 0.5;
+    if (horizontal == vertical)
+        return;
+    double c = horizontal ? point.y() : point.x();
+    if (snap) c = std::round(c / 5) * 5;
+    // Where the stretch ends on a shape, it slides along that side; on a
+    // round or pointed shape it cannot, so a short stub stays and the bend
+    // begins after it.
+    auto span = [&](const Node &n, double &value) {
+        const double lo = (horizontal ? n.rect.top() : n.rect.left()) + 6, hi = (horizontal ? n.rect.bottom() : n.rect.right()) - 6;
+        value = std::clamp(value, std::min(lo, hi), std::max(lo, hi));
+    };
+    const bool atSource = i == 0, atTarget = i + 1 == last;
+    const bool stubSource = atSource && !Router::boxy(*s), stubTarget = atTarget && !Router::boxy(*t);
+    if (atSource && !stubSource) span(*s, c);
+    if (atTarget && !stubTarget) span(*t, c);
+    const double length = horizontal ? std::abs(b.x() - a.x()) : std::abs(b.y() - a.y());
+    if ((stubSource || stubTarget) && length < (stubSource && stubTarget ? 60 : 40))
+        return;
+    auto moved = [&](QPointF p) { if (horizontal) p.setY(c); else p.setX(c); return p; };
+    const double dir = horizontal ? (b.x() > a.x() ? 1 : -1) : (b.y() > a.y() ? 1 : -1);
+    auto along = [&](const QPointF &p, double by) { return horizontal ? QPointF(p.x() + by, p.y()) : QPointF(p.x(), p.y() + by); };
+    QVector<QPointF> out;
+    for (int k = 0; k < i; ++k) out << pts[k];
+    if (stubSource) out << a << along(a, dir * 20) << moved(along(a, dir * 20));
+    else out << moved(a);
+    if (stubTarget) out << moved(along(b, -dir * 20)) << along(b, -dir * 20) << b;
+    else out << moved(b);
+    for (int k = i + 2; k <= last; ++k) out << pts[k];
+    if (out == edge->points)
+        return;
+    if (!m_moved) {
+        push();
+        m_moved = true;
+    }
+    Edge *e = m_diagram.edge(m_segEdge);
+    e->points = out;
+    e->props["route"] = "manual";
+    touch();
+}
+
+void Document::endSegment() {
+    Edge *e = m_moved ? m_diagram.edge(m_segEdge) : nullptr;
+    if (e) {
+        // Bends that ended up on top of each other or in one line go.
+        QVector<QPointF> tidy;
+        for (const QPointF &p : e->points) {
+            if (!tidy.isEmpty() && QLineF(tidy.last(), p).length() < 0.5)
+                continue;
+            if (tidy.size() >= 2) {
+                const QPointF &u = tidy[tidy.size() - 2], &v = tidy.last();
+                const bool line = (std::abs(u.x() - v.x()) < 0.5 && std::abs(v.x() - p.x()) < 0.5)
+                               || (std::abs(u.y() - v.y()) < 0.5 && std::abs(v.y() - p.y()) < 0.5);
+                if (line) tidy.removeLast();
+            }
+            tidy << p;
+        }
+        if (tidy.size() >= 2 && tidy != e->points) {
+            e->points = tidy;
+            touch();
+        }
+    }
+    m_segEdge.clear();
+    m_segStart.clear();
+    m_moved = false;
+}
+
+void Document::resizeLane(const QString &id, double height) {
+    const Node *lane = m_diagram.node(id);
+    if (!lane || lane->type != "bpmn:lane" || !lane->props.value("horizontal", true).toBool())
+        return;
+    // Not lower than what stands in it.
+    double least = lane->rect.top() + 60;
+    for (const QString &inside : m_diagram.descendants(id))
+        if (const Node *n = m_diagram.node(inside); n && !n->hidden())
+            least = std::max(least, n->rect.bottom() + 10);
+    const double amount = std::max(lane->rect.top() + height, least) - lane->rect.bottom();
+    if (std::abs(amount) < 0.5)
+        return;
+    if (!m_moved) {
+        push();
+        m_moved = true;
+    }
+    Layout::growDown(m_diagram, id, amount);
+    touch();
+}
+
 void Document::beginEdgeEnd(const QString &edgeId, bool sourceEnd) {
     m_endEdge = m_diagram.edge(edgeId) ? edgeId : QString();
     m_endSource = sourceEnd;
@@ -984,13 +1093,23 @@ void Document::endEdgeEnd() {
     m_moved = false;
 }
 
+void Document::setCollapsed(const QString &id, bool collapsed) {
+    const Node *n = m_diagram.node(id);
+    if (!n || !Types::isSubProcess(n->type) || n->props.value("collapsed").toBool() == collapsed)
+        return;
+    push();
+    if (collapsed) Layout::closeSubProcess(m_diagram, id);
+    else Layout::openSubProcess(m_diagram, id);
+    touch();
+}
+
 void Document::resetRoute(const QString &edgeId) {
     Edge *e = m_diagram.edge(edgeId);
-    if (!e || (!e->props.contains("sourceSide") && !e->props.contains("targetSide")))
+    if (!e || (!e->props.contains("sourceSide") && !e->props.contains("targetSide") && !e->props.contains("route")))
         return;
     push();
     e = m_diagram.edge(edgeId);
-    for (const char *key : {"sourceSide", "sourceAt", "targetSide", "targetAt"})
+    for (const char *key : {"sourceSide", "sourceAt", "targetSide", "targetAt", "route"})
         e->props.remove(key);
     Layout::routeEdge(m_diagram, *e);
     touch();

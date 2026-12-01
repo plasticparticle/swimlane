@@ -905,6 +905,125 @@ private slots:
         project.close();
     }
 
+    void aFlowBentByHandKeepsItsPath()
+    {
+        Document doc;
+        const QString a = doc.addNode("bpmn:task", 100, 100);
+        const QString b = doc.addNode("bpmn:task", 500, 300);
+        const QString flow = doc.connectNodes(a, b);
+        const QVector<QPointF> before = doc.diagram().edge(flow)->points;
+        QVERIFY(before.size() >= 3);
+        // Take the first stretch that touches neither end, or the first.
+        int index = before.size() >= 4 ? 1 : 0;
+        const QPointF mid = (before[index] + before[index + 1]) / 2;
+        const bool flat = std::abs(before[index].y() - before[index + 1].y()) < 0.5;
+        doc.beginSegment(flow, index);
+        doc.dragSegment(mid + (flat ? QPointF(0, 15) : QPointF(35, 0)), true);
+        doc.endSegment();
+        const Edge *e = doc.diagram().edge(flow);
+        QCOMPARE(e->props.value("route").toString(), QString("manual"));
+        QVERIFY(e->points != before);
+        for (int i = 0; i + 1 < e->points.size(); ++i)
+            QVERIFY(std::abs(e->points[i].x() - e->points[i + 1].x()) < 0.5 || std::abs(e->points[i].y() - e->points[i + 1].y()) < 0.5);
+        const QVector<QPointF> bent = e->points;
+
+        // Moving a shape a little keeps the bends; the ends follow.
+        doc.setSelection({b});
+        doc.beginMove();
+        doc.moveBy(QPointF(0, 10));
+        doc.endMove();
+        e = doc.diagram().edge(flow);
+        QCOMPARE(e->props.value("route").toString(), QString("manual"));
+        QCOMPARE(e->points.size(), bent.size());
+        const QRectF target = doc.diagram().node(b)->rect;
+        QVERIFY(target.adjusted(-1, -1, 1, 1).contains(e->points.last()));
+
+        // It survives the file, and can be handed back.
+        QString error;
+        Diagram again;
+        QVERIFY(BpmnIO::load(BpmnIO::save(doc.diagram(), &error), again, &error));
+        QCOMPARE(again.edge(flow)->props.value("route").toString(), QString("manual"));
+        QCOMPARE(again.edge(flow)->points, e->points);
+        doc.resetRoute(flow);
+        QVERIFY(!doc.diagram().edge(flow)->props.contains("route"));
+        doc.undo();
+        QVERIFY(doc.diagram().edge(flow)->props.contains("route"));
+        // Drawing everything afresh also lets go of it.
+        doc.rerouteFlows();
+        QVERIFY(!doc.diagram().edge(flow)->props.contains("route"));
+    }
+
+    void aLaneCanBeMadeTallerOnItsOwn()
+    {
+        Document doc;
+        QVERIFY(doc.open(QFINDTESTDATA("../examples/bike-order.bpmn")));
+        const QRectF sales = doc.diagram().node("Sales")->rect, workshop = doc.diagram().node("Workshop")->rect;
+        const QRectF pool = doc.diagram().node("Shop")->rect, task = doc.diagram().node("Tune")->rect;
+        doc.beginResize("Sales");
+        doc.resizeLane("Sales", sales.height() + 80);
+        QCOMPARE(doc.diagram().node("Sales")->rect.height(), sales.height() + 80);
+        QCOMPARE(doc.diagram().node("Workshop")->rect.top(), workshop.top() + 80);
+        QCOMPARE(doc.diagram().node("Workshop")->rect.height(), workshop.height());
+        QCOMPARE(doc.diagram().node("Shop")->rect.height(), pool.height() + 80);
+        QCOMPARE(doc.diagram().node("Tune")->rect.top(), task.top() + 80);
+        // Never lower than its contents.
+        doc.resizeLane("Sales", 10);
+        QVERIFY(doc.diagram().node("Sales")->rect.bottom() >= doc.diagram().node("Check")->rect.bottom());
+        doc.undo();
+        QCOMPARE(doc.diagram().node("Sales")->rect, sales);
+    }
+
+    void aCollapsedSubProcessOpensUp()
+    {
+        Document doc;
+        QVERIFY(doc.open(QFINDTESTDATA("../examples/bike-order.bpmn")));
+        const Diagram &d = doc.diagram();
+        QStringList errors;
+        doc.applyOps(QJsonArray{
+            QJsonObject{{"op", "add"}, {"id", "In1"}, {"type", "bpmn:startEvent"}, {"parent", "Build"}},
+            QJsonObject{{"op", "add"}, {"id", "In2"}, {"type", "bpmn:task"}, {"name", "Mount wheels"}, {"parent", "Build"}},
+            QJsonObject{{"op", "add"}, {"id", "In3"}, {"type", "bpmn:task"}, {"name", "Fit brakes"}, {"parent", "Build"}},
+            QJsonObject{{"op", "add"}, {"id", "In4"}, {"type", "bpmn:endEvent"}, {"parent", "Build"}},
+            QJsonObject{{"op", "connect"}, {"from", "In1"}, {"to", "In2"}},
+            QJsonObject{{"op", "connect"}, {"from", "In2"}, {"to", "In3"}},
+            QJsonObject{{"op", "connect"}, {"from", "In3"}, {"to", "In4"}}}, &errors);
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.join("; ")));
+        const QStringList inside = d.descendants("Build");
+        QCOMPARE(inside.size(), 4);
+        // As a file without a drawing of the inside would arrive.
+        doc.setCollapsed("Build", false);
+        doc.setCollapsed("Build", true);
+        for (const QString &id : inside) QVERIFY(d.node(id)->hidden());
+        QVERIFY(d.node("Build")->rect.width() < 150);
+        const double shipLeft = d.node("Ship")->rect.left();
+        doc.setCollapsed("Build", false);
+        const QRectF host = d.node("Build")->rect;
+        for (const QString &id : inside) {
+            QVERIFY(!d.node(id)->hidden());
+            QVERIFY2(host.adjusted(-20, -20, 20, 20).contains(d.node(id)->rect), qPrintable(id));
+        }
+        // Nothing that was beside it ends up underneath it.
+        for (const auto &n : d.nodes)
+            if (!n.hidden() && !Types::isContainer(n.type) && n.id != "Build" && !inside.contains(n.id) && !Types::isArtifact(n.type))
+                QVERIFY2(!host.intersects(n.rect), qPrintable(n.id));
+        QVERIFY(d.node("Ship")->rect.left() >= shipLeft);
+        QVERIFY(d.node("Workshop")->rect.contains(host));
+        // Open in the file as well.
+        QString error;
+        Diagram again;
+        QVERIFY(BpmnIO::load(BpmnIO::save(d, &error), again, &error));
+        QVERIFY(!again.node(inside.first())->hidden());
+        doc.setCollapsed("Build", true);
+        for (const QString &id : inside) QVERIFY(d.node(id)->hidden());
+        doc.undo();
+        doc.undo();
+        for (const QString &id : inside) QVERIFY(d.node(id)->hidden());
+        // In flow order, left to right.
+        doc.redo();
+        QVERIFY(d.node("In1")->rect.right() < d.node("In2")->rect.left());
+        QVERIFY(d.node("In3")->rect.right() < d.node("In4")->rect.left());
+    }
+
     void themeFallsBack()
     {
         QTemporaryDir dir;

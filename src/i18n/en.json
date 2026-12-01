@@ -22,5 +22,9 @@
   "%n hit(s)": {
     "one": "%n hit",
     "other": "%n hits"
+  },
+  "Show the %n step(s) inside": {
+    "one": "Show the %n step inside",
+    "other": "Show the %n steps inside"
   }
 }

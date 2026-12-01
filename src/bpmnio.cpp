@@ -565,7 +565,7 @@ struct Saver {
         // Ends the user docked by hand are kept in a namespace of their own,
         // which other BPMN tools skip.
         bool docked = false, declared = false;
-        for (const auto &e : d.edges) docked |= e.props.contains("sourceSide") || e.props.contains("targetSide");
+        for (const auto &e : d.edges) docked |= e.props.contains("sourceSide") || e.props.contains("targetSide") || e.props.contains("route");
         for (const auto &e : d.edges) docked |= usesSwim(e.props);
         for (const auto &n : d.nodes) docked |= usesSwim(n.props);
         // The palette travels with the file, as one attribute of the root.
@@ -657,7 +657,8 @@ struct Saver {
                 docking += " swim:sourceAnchor=\"" + e.props.value("sourceSide").toString() + ":" + num(e.props.value("sourceAt", 0.5).toDouble()) + "\"";
             if (e.props.contains("targetSide"))
                 docking += " swim:targetAnchor=\"" + e.props.value("targetSide").toString() + ":" + num(e.props.value("targetAt", 0.5).toDouble()) + "\"";
-            line(3, "<" + di + ":BPMNEdge id=\"" + esc(e.id) + "_di\" bpmnElement=\"" + esc(e.id) + "\"" + docking + foreignColor(e.props, false) + ">");
+            line(3, "<" + di + ":BPMNEdge id=\"" + esc(e.id) + "_di\" bpmnElement=\"" + esc(e.id) + "\"" + docking
+                        + (e.props.value("route").toString() == "manual" ? QString(" swim:route=\"manual\"") : QString()) + foreignColor(e.props, false) + ">");
             for (const auto &pt : e.points)
                 line(4, "<" + ddi + ":waypoint x=\"" + num(pt.x()) + "\" y=\"" + num(pt.y()) + "\" />");
             line(3, "</" + di + ":BPMNEdge>");
@@ -771,6 +772,7 @@ bool load(const QByteArray &xml, Diagram &diagram, QString *error) {
         } else if (n == "BPMNEdge") {
             Edge *edge = d.edge(ref);
             if (!edge) continue;
+            if (c.attribute("swim:route") == "manual") edge->props["route"] = "manual";
             for (bool source : {true, false}) {
                 const QString anchor = c.attribute(source ? "swim:sourceAnchor" : "swim:targetAnchor");
                 if (Router::sideFromName(anchor.section(':', 0, 0)) < 0) continue;

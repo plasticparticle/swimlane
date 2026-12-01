@@ -439,11 +439,83 @@ static void placeNames(Diagram &d) {
     }
 }
 
+bool boxy(const Node &n) {
+    return !Types::isEvent(n.type) && !Types::isGateway(n.type) && !n.type.startsWith("epc:") && !n.type.startsWith("flow:")
+        && !n.type.startsWith("vc:") && n.type != "bpmn:conversation" && n.type != "bpmn:dataObjectReference"
+        && n.type != "bpmn:dataStoreReference";
+}
+
+// One end of a path bent by hand follows its shape: the end stays on the
+// outline, and the first bend moves along if the shape left its level.
+static bool fixManualEnd(QVector<QPointF> &pts, int end, int next, int beyond, const Node &node) {
+    const QRectF r = node.rect;
+    QPointF &p = pts[end], &q = pts[next];
+    const bool horizontal = std::abs(p.y() - q.y()) < 0.5, vertical = std::abs(p.x() - q.x()) < 0.5;
+    if (horizontal == vertical)
+        return false;
+    const double inset = boxy(node) ? 6 : 1e9;
+    if (horizontal) {
+        if (q.x() > r.left() - 8 && q.x() < r.right() + 8)
+            return false;
+        double y = q.y();
+        if (y < r.top() + inset || y > r.bottom() - inset) {
+            // The neighbouring stretch has to be upright to let the bend go.
+            if (beyond < 0 || beyond >= pts.size() || std::abs(pts[beyond].x() - q.x()) > 0.5)
+                return false;
+            y = r.center().y();
+            q.setY(y);
+        }
+        p = QPointF(q.x() > r.center().x() ? r.right() : r.left(), y);
+    } else {
+        if (q.y() > r.top() - 8 && q.y() < r.bottom() + 8)
+            return false;
+        double x = q.x();
+        if (x < r.left() + inset || x > r.right() - inset) {
+            if (beyond < 0 || beyond >= pts.size() || std::abs(pts[beyond].y() - q.y()) > 0.5)
+                return false;
+            x = r.center().x();
+            q.setX(x);
+        }
+        p = QPointF(x, q.y() > r.center().y() ? r.bottom() : r.top());
+    }
+    return true;
+}
+
+static bool keepManual(Edge &e, const Node &s, const Node &t) {
+    QVector<QPointF> pts = e.points;
+    const int n = pts.size();
+    if (n < 2)
+        return false;
+    if (n == 2) {
+        // A straight line can only stay if both shapes still face each other.
+        if (!fixManualEnd(pts, 0, 1, -1, s))
+            return false;
+        QVector<QPointF> back = pts;
+        if (!fixManualEnd(back, 1, 0, -1, t) || back[0] != pts[0])
+            return false;
+        e.points = back;
+        return true;
+    }
+    if (!fixManualEnd(pts, 0, 1, 2, s) || !fixManualEnd(pts, n - 1, n - 2, n - 3, t))
+        return false;
+    for (int i = 0; i + 1 < n; ++i)
+        if (std::abs(pts[i].x() - pts[i + 1].x()) > 0.5 && std::abs(pts[i].y() - pts[i + 1].y()) > 0.5)
+            return false;
+    e.points = pts;
+    return true;
+}
+
 void route(Diagram &d, const QVector<int> &edges, bool separateAfter) {
     QVector<int> onGrid, done;
     for (int index : edges) {
         Edge &e = d.edges[index];
         const Node *s = d.node(e.source), *t = d.node(e.target);
+        // A path the user bent by hand is kept as long as it still fits.
+        if (e.props.value("route").toString() == "manual") {
+            if (s && t && !s->hidden() && !t->hidden() && s != t && keepManual(e, *s, *t))
+                continue;
+            e.props.remove("route");
+        }
         e.points.clear();
         if (!s || !t || s->hidden() || t->hidden() || s == t)
             continue;

@@ -22,6 +22,8 @@ QVector<QPointF> ports(const Node &node);
 // The side and position nearest to a point, snapping to the middle port.
 void nearestAnchor(const Node &node, const QPointF &point, double snap, int *side, double *at);
 
+// True for shapes with straight sides, where a flow can dock anywhere.
+bool boxy(const Node &node);
 void route(Diagram &diagram, const QVector<int> &edges, bool separateAfter = true);
 void separate(Diagram &diagram, const QVector<int> &movable);
 }

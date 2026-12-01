@@ -416,7 +416,7 @@ QJsonObject Diagram::describe() const {
     auto visibleProps = [](const QVariantMap &props) {
         QJsonObject o;
         for (auto it = props.begin(); it != props.end(); ++it) {
-            if (it.key().startsWith('_') || it.key() == "labelPos" || it.key() == "process" || it.key().startsWith("sourceS")
+            if (it.key().startsWith('_') || it.key() == "labelPos" || it.key() == "process" || it.key() == "route" || it.key().startsWith("sourceS")
                 || it.key().startsWith("sourceA") || it.key().startsWith("targetS") || it.key().startsWith("targetA"))
                 continue;
             o[it.key()] = QJsonValue::fromVariant(it.value());

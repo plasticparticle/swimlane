@@ -14,6 +14,14 @@ void routeEdge(Diagram &diagram, Edge &edge);
 void routeEdges(Diagram &diagram, const QVector<int> &edges);
 // Draws all flows (or the given ones) afresh without moving any shape.
 void rerouteAll(Diagram &diagram, const QVector<int> &only = {});
+// Makes a pool or lane taller (or, with a negative amount, lower) and
+// moves everything beneath it along.
+void growDown(Diagram &diagram, const QString &containerId, double amount);
+// Shows the inside of a collapsed sub-process: its steps are arranged in
+// it, it grows to hold them, and what stood to its right moves over.
+void openSubProcess(Diagram &diagram, const QString &id);
+// The reverse: the inside is hidden again and the shape shrinks.
+void closeSubProcess(Diagram &diagram, const QString &id);
 // Gives new, unplaced nodes a spot next to what they connect to.
 void placeNew(Diagram &diagram, const QStringList &ids);
 // After loading: lay out a file that carries no drawing, route edges that

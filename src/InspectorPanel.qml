@@ -445,6 +445,14 @@ Item {
                     onActivated: doc.setProp(root.sel.id, "marker", currentValue)
                 }
 
+                BarButton {
+                    visible: !!root.sel.isSubProcess && (root.sel.insideCount > 0 || !root.sel.collapsed)
+                    text: root.sel.collapsed ? qsTr("Show the %n step(s) inside", "", root.sel.insideCount) : qsTr("Close it again")
+                    tip: root.sel.collapsed ? qsTr("Opens the sub-process up; what stands to its right moves over")
+                                            : qsTr("Hides the inside; it stays in the file")
+                    onClicked: doc.setCollapsed(root.sel.id, !root.sel.collapsed)
+                }
+
                 Switch {
                     visible: !!root.sel.isSequenceFlow
                     text: qsTr("Default path")
