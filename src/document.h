@@ -61,6 +61,12 @@ public:
     Q_INVOKABLE QString suggestedName(const QString &suffix) const;
     Q_INVOKABLE QString folder() const;
     Q_INVOKABLE bool needsNativeFormat() const { return m_diagram.hasNonBpmn(); }
+    // The file type that can hold this diagram: bpmn, dmn, or swim.
+    Q_INVOKABLE QString saveSuffix() const;
+    // The notation most of the diagram is drawn in, for the palette.
+    Q_INVOKABLE QString notation() const;
+    // False when the open file's type cannot hold what the diagram now has.
+    Q_INVOKABLE bool canSaveInPlace() const;
 
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
@@ -71,6 +77,8 @@ public:
     Q_INVOKABLE void setType(const QString &id, const QString &type);
     Q_INVOKABLE void setProp(const QString &id, const QString &key, const QVariant &value);
     Q_INVOKABLE void setDiagramName(const QString &name);
+    // The decision table of a DMN decision: {hitPolicy, inputs, outputs, rules}.
+    Q_INVOKABLE void setTable(const QString &id, const QVariantMap &table);
 
     // The palette of this diagram: {id, name, color}. Elements point at a
     // colour by id, so renaming or re-tinting one changes all that use it.

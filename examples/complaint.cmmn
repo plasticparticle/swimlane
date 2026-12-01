@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<cmmn:definitions xmlns:cmmn="http://www.omg.org/spec/CMMN/20151109/MODEL" xmlns:cmmndi="http://www.omg.org/spec/CMMN/20151109/CMMNDI" xmlns:dc="http://www.omg.org/spec/CMMN/20151109/DC" xmlns:di="http://www.omg.org/spec/CMMN/20151109/DI" id="Definitions_complaint" targetNamespace="https://swimlane.app/examples">
+  <cmmn:case id="Case_complaint" name="Complaint">
+    <cmmn:caseFileModel id="Files">
+      <cmmn:caseFileItem id="File_bike" name="Bike record" />
+    </cmmn:caseFileModel>
+    <cmmn:casePlanModel id="Plan" name="Handle a complaint">
+      <cmmn:planItem id="PI_record" definitionRef="T_record" />
+      <cmmn:planItem id="PI_repair" definitionRef="S_repair">
+        <cmmn:entryCriterion id="Entry_repair" sentryRef="Sentry_1" />
+      </cmmn:planItem>
+      <cmmn:planItem id="PI_refund" definitionRef="T_refund" />
+      <cmmn:planItem id="PI_solved" definitionRef="M_solved">
+        <cmmn:entryCriterion id="Entry_solved" sentryRef="Sentry_2" />
+      </cmmn:planItem>
+      <cmmn:planItem id="PI_withdrawn" definitionRef="L_withdrawn" />
+      <cmmn:sentry id="Sentry_1"><cmmn:planItemOnPart id="On_1" sourceRef="PI_record"><cmmn:standardEvent>complete</cmmn:standardEvent></cmmn:planItemOnPart></cmmn:sentry>
+      <cmmn:sentry id="Sentry_2"><cmmn:planItemOnPart id="On_2" sourceRef="PI_repair"><cmmn:standardEvent>complete</cmmn:standardEvent></cmmn:planItemOnPart></cmmn:sentry>
+      <cmmn:humanTask id="T_record" name="Record the complaint" />
+      <cmmn:stage id="S_repair" name="Repair">
+        <cmmn:planItem id="PI_inspect" definitionRef="T_inspect" />
+        <cmmn:planItem id="PI_fix" definitionRef="T_fix" />
+        <cmmn:humanTask id="T_inspect" name="Inspect the bike" />
+        <cmmn:processTask id="T_fix" name="Fix in the workshop" />
+      </cmmn:stage>
+      <cmmn:humanTask id="T_refund" name="Offer a refund" />
+      <cmmn:milestone id="M_solved" name="Solved" />
+      <cmmn:userEventListener id="L_withdrawn" name="Withdrawn" />
+    </cmmn:casePlanModel>
+  </cmmn:case>
+  <cmmndi:CMMNDI>
+    <cmmndi:CMMNDiagram id="Diagram_1">
+      <cmmndi:CMMNShape id="s0" cmmnElementRef="Plan"><dc:Bounds x="100" y="100" width="900" height="420" /></cmmndi:CMMNShape>
+      <cmmndi:CMMNShape id="s1" cmmnElementRef="PI_record"><dc:Bounds x="140" y="170" width="120" height="80" /></cmmndi:CMMNShape>
+      <cmmndi:CMMNShape id="s2" cmmnElementRef="PI_repair"><dc:Bounds x="340" y="140" width="380" height="180" /></cmmndi:CMMNShape>
+      <cmmndi:CMMNShape id="s3" cmmnElementRef="PI_inspect"><dc:Bounds x="380" y="200" width="120" height="80" /></cmmndi:CMMNShape>
+      <cmmndi:CMMNShape id="s4" cmmnElementRef="PI_fix"><dc:Bounds x="560" y="200" width="120" height="80" /></cmmndi:CMMNShape>
+      <cmmndi:CMMNShape id="s5" cmmnElementRef="PI_refund"><dc:Bounds x="140" y="380" width="120" height="80" /></cmmndi:CMMNShape>
+      <cmmndi:CMMNShape id="s6" cmmnElementRef="PI_solved"><dc:Bounds x="820" y="210" width="120" height="40" /></cmmndi:CMMNShape>
+      <cmmndi:CMMNShape id="s7" cmmnElementRef="PI_withdrawn"><dc:Bounds x="860" y="400" width="36" height="36" /></cmmndi:CMMNShape>
+      <cmmndi:CMMNShape id="s8" cmmnElementRef="Entry_repair"><dc:Bounds x="330" y="216" width="20" height="28" /></cmmndi:CMMNShape>
+      <cmmndi:CMMNShape id="s9" cmmnElementRef="Entry_solved"><dc:Bounds x="810" y="216" width="20" height="28" /></cmmndi:CMMNShape>
+      <cmmndi:CMMNShape id="s10" cmmnElementRef="File_bike"><dc:Bounds x="400" y="400" width="60" height="70" /></cmmndi:CMMNShape>
+    </cmmndi:CMMNDiagram>
+  </cmmndi:CMMNDI>
+</cmmn:definitions>

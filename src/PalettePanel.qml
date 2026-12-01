@@ -16,6 +16,8 @@ Rectangle {
 
     readonly property var notations: [
         { key: "bpmn", label: qsTr("BPMN 2.0") },
+        { key: "dmn", label: qsTr("DMN decisions") },
+        { key: "cmmn", label: qsTr("CMMN cases") },
         { key: "epc", label: qsTr("EPC") },
         { key: "flow", label: qsTr("Flowchart") },
         { key: "vc", label: qsTr("Value chain") }
@@ -33,7 +35,13 @@ Rectangle {
             textRole: "label"
             valueRole: "key"
             font.pixelSize: 13
+            currentIndex: Math.max(0, root.notations.findIndex(n => n.key === root.notation))
             onActivated: root.notation = currentValue
+        }
+        // An opened diagram brings the shapes of its own notation.
+        Connections {
+            target: doc
+            function onLoaded() { if (!doc.empty) root.notation = doc.notation() }
         }
 
         Flickable {

@@ -9,6 +9,7 @@
 #include <QSet>
 
 #include "bpmnio.h"
+#include "otherio.h"
 #include "history.h"
 #include "layout.h"
 
@@ -272,7 +273,9 @@ QString spec() {
         "\"attachedTo\" (activity id); flows take \"default\" and \"conditional\" (true/false). Every element and "
         "flow takes \"notes\" (free Markdown: background, rules, open questions) and \"data\" (the data it uses "
         "or produces, one field per line, e.g. \"orderId: string - the shop's order number\"); read them as part "
-        "of the model. Every element and flow also takes \"labels\" (a list of short tags, "
+        "of the model. A dmn:decision takes \"table\": {\"hitPolicy\":\"FIRST\",\"inputs\":[{\"label\":\"Loyalty\",\"expression\":\"loyalty\"}],"
+        "\"outputs\":[{\"label\":\"Discount\",\"name\":\"discount\"}],\"rules\":[[\"\\\"gold\\\"\",\"15\"]]} with one cell per input "
+        "and output in every rule, or \"expression\" for a literal expression. Every element and flow also takes \"labels\" (a list of short tags, "
         "e.g. [\"manual\",\"GDPR\"]) and \"color\" (the id or name of a colour in the palette, listed as \"colors\" "
         "with the diagram; null takes the colour off; a colour that is not in the palette has to be added first). "
         "A bpmn:sticker is a sticky note placed on the diagram for the reader: its name is the text, "
@@ -283,6 +286,19 @@ QString spec() {
 }
 
 namespace Files {
+
+bool read(const QByteArray &data, Diagram &diagram, QString *error) {
+    if (data.trimmed().startsWith('{')) {
+        const QJsonDocument doc = QJsonDocument::fromJson(data);
+        if (!doc.isObject() || doc.object().value("format") != "swimlane")
+            return false;
+        diagram = Diagram::fromJson(doc.object());
+        return true;
+    }
+    if (DmnIO::isDmn(data)) return DmnIO::load(data, diagram, error);
+    if (CmmnIO::isCmmn(data)) return CmmnIO::load(data, diagram, error);
+    return BpmnIO::load(data, diagram, error);
+}
 
 bool load(const QString &path, Diagram &diagram, QString *error) {
     QFile file(path);
@@ -299,7 +315,8 @@ bool load(const QString &path, Diagram &diagram, QString *error) {
             return false;
         }
         diagram = Diagram::fromJson(doc.object());
-    } else if (!BpmnIO::load(data, diagram, error)) {
+    } else if (DmnIO::isDmn(data) ? !DmnIO::load(data, diagram, error)
+               : CmmnIO::isCmmn(data) ? !CmmnIO::load(data, diagram, error) : !BpmnIO::load(data, diagram, error)) {
         return false;
     }
     if (diagram.name.isEmpty())
@@ -314,8 +331,16 @@ bool load(const QString &path, Diagram &diagram, QString *error) {
 
 bool save(const QString &path, const Diagram &diagram, QString *error) {
     QByteArray data;
-    if (QFileInfo(path).suffix().toLower() == "swim") {
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (suffix == "swim") {
         data = QJsonDocument(diagram.toJson()).toJson(QJsonDocument::Indented);
+    } else if (suffix == "dmn") {
+        data = DmnIO::save(diagram, error);
+        if (data.isEmpty())
+            return false;
+    } else if (suffix == "cmmn") {
+        if (error) *error = QCoreApplication::translate("Files", "Swimlane reads CMMN files but does not write them. Save this diagram as a .swim file instead.");
+        return false;
     } else {
         data = BpmnIO::save(diagram, error);
         if (data.isEmpty())

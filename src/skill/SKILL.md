@@ -64,3 +64,7 @@ swimlane apply order.bpmn ops.json && swimlane check order.bpmn && swimlane expo
 BPMN files keep what swimlane does not model (extension elements,
 expressions, vendor attributes) across a round trip. EPC, flowchart, and
 value-chain shapes need a `.swim` file.
+
+`.dmn` files (decisions with their tables) are read and written, `.cmmn`
+case models are read. A `dmn:decision` takes the prop `table` (see `swimlane
+ops`). Search terms in `describe` output are not needed: read the JSON.

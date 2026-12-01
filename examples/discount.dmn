@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Definitions_discount" name="Bike discount" namespace="https://swimlane.app/examples">
+  <decision id="Discount" name="Discount">
+    <description>How much a customer gets off the list price.</description>
+    <variable id="Discount_var" name="Discount" typeRef="number" />
+    <informationRequirement id="Req_1">
+      <requiredDecision href="#Loyalty" />
+    </informationRequirement>
+    <informationRequirement id="Req_2">
+      <requiredInput href="#OrderTotal" />
+    </informationRequirement>
+    <authorityRequirement id="Req_5">
+      <requiredAuthority href="#PriceList" />
+    </authorityRequirement>
+    <decisionTable id="Discount_table" hitPolicy="FIRST">
+      <input id="in1" label="Loyalty">
+        <inputExpression id="in1e" typeRef="string"><text>loyalty</text></inputExpression>
+      </input>
+      <input id="in2" label="Order total">
+        <inputExpression id="in2e" typeRef="number"><text>orderTotal</text></inputExpression>
+      </input>
+      <output id="out1" label="Discount in %" name="discount" typeRef="number" />
+      <rule id="r1"><inputEntry id="r1a"><text>"gold"</text></inputEntry><inputEntry id="r1b"><text>&gt;= 1000</text></inputEntry><outputEntry id="r1c"><text>15</text></outputEntry></rule>
+      <rule id="r2"><inputEntry id="r2a"><text>"gold"</text></inputEntry><inputEntry id="r2b"><text></text></inputEntry><outputEntry id="r2c"><text>10</text></outputEntry></rule>
+      <rule id="r3"><inputEntry id="r3a"><text></text></inputEntry><inputEntry id="r3b"><text>&gt;= 2000</text></inputEntry><outputEntry id="r3c"><text>5</text></outputEntry></rule>
+      <rule id="r4"><inputEntry id="r4a"><text></text></inputEntry><inputEntry id="r4b"><text></text></inputEntry><outputEntry id="r4c"><text>0</text></outputEntry></rule>
+    </decisionTable>
+  </decision>
+  <decision id="Loyalty" name="Loyalty level">
+    <informationRequirement id="Req_3">
+      <requiredInput href="#Customer" />
+    </informationRequirement>
+    <knowledgeRequirement id="Req_4">
+      <requiredKnowledge href="#Scoring" />
+    </knowledgeRequirement>
+    <literalExpression id="Loyalty_exp"><text>score(customer.orders)</text></literalExpression>
+  </decision>
+  <inputData id="OrderTotal" name="Order total" />
+  <inputData id="Customer" name="Customer" />
+  <businessKnowledgeModel id="Scoring" name="Loyalty scoring" />
+  <knowledgeSource id="PriceList" name="Price list 2026" />
+</definitions>

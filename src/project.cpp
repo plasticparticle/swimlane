@@ -1,4 +1,5 @@
 #include "project.h"
+#include "ops.h"
 
 #include <QSaveFile>
 
@@ -147,7 +148,7 @@ void Project::forget(const QString &path) {
 }
 
 QString Project::kindOf(const QString &path) {
-    static const QStringList diagrams{"bpmn", "bpmn2", "swim"};
+    static const QStringList diagrams{"bpmn", "bpmn2", "swim", "dmn", "cmmn"};
     static const QStringList images{"png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff"};
     static const QStringList texts{"md", "markdown", "txt", "text", "csv", "tsv", "json", "yaml", "yml", "html", "htm",
                                    "rst", "org", "adoc", "log", "ini", "toml", "tex"};
@@ -356,8 +357,7 @@ QVariantList Project::search(const QString &query, const QString &except) const 
             if (file.open(QIODevice::ReadOnly)) {
                 // Only names and notes are wanted, so nothing is arranged.
                 const QByteArray data = file.readAll();
-                if (data.trimmed().startsWith('{')) d = Diagram::fromJson(QJsonDocument::fromJson(data).object());
-                else BpmnIO::load(data, d, nullptr);
+                Files::read(data, d, nullptr);
             }
             QVariantList shared;
             if (Palette::read(m_path, &shared)) d.setColors(shared);
@@ -393,13 +393,7 @@ QString Project::diagramSummary(const Entry &entry) const {
         bool ok = false;
         // Only the structure is wanted here, so the diagram is read without
         // arranging or routing it.
-        if (data.trimmed().startsWith('{')) {
-            const QJsonDocument doc = QJsonDocument::fromJson(data);
-            ok = doc.isObject() && doc.object().value("format") == "swimlane";
-            if (ok) d = Diagram::fromJson(doc.object());
-        } else {
-            ok = BpmnIO::load(data, d, nullptr);
-        }
+        ok = Files::read(data, d, nullptr);
         if (ok)
             summary = QString::fromUtf8(QJsonDocument(d.describe()).toJson(QJsonDocument::Compact));
     }

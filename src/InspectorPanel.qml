@@ -9,6 +9,7 @@ import QtQuick.Dialogs
 Item {
     id: root
     signal reveal(string id)
+    signal openTable(string id)
 
     readonly property var sel: doc.selected
     property string boundId: ""
@@ -445,6 +446,11 @@ Item {
                     onActivated: doc.setProp(root.sel.id, "marker", currentValue)
                 }
 
+                BarButton {
+                    visible: !!root.sel.isDecisionShape
+                    text: root.sel.table ? qsTr("Decision table (%n rule(s))…", "", root.sel.ruleCount) : qsTr("Add a decision table…")
+                    onClicked: root.openTable(root.sel.id)
+                }
                 BarButton {
                     visible: !!root.sel.isSubProcess && (root.sel.insideCount > 0 || !root.sel.collapsed)
                     text: root.sel.collapsed ? qsTr("Show the %n step(s) inside", "", root.sel.insideCount) : qsTr("Close it again")

@@ -21,6 +21,9 @@ QString spec();
 }
 
 namespace Files {
+// Reads a diagram from the bytes of a file of any kind Swimlane knows,
+// without arranging anything.
+bool read(const QByteArray &data, Diagram &diagram, QString *error);
 bool load(const QString &path, Diagram &diagram, QString *error);
 bool save(const QString &path, const Diagram &diagram, QString *error);
 }

@@ -26,5 +26,9 @@
   "Show the %n step(s) inside": {
     "one": "Show the %n step inside",
     "other": "Show the %n steps inside"
+  },
+  "Decision table (%n rule(s))…": {
+    "one": "Decision table (%n rule)…",
+    "other": "Decision table (%n rules)…"
   }
 }

@@ -11,7 +11,7 @@
 namespace {
 
 bool wideOpen(const Node &n) {
-    return n.type == "bpmn:group"
+    return n.type == "bpmn:group" || Types::isFrame(n.type)
         || (Types::isSubProcess(n.type) && !n.props.value("collapsed").toBool() && n.rect.width() > 180);
 }
 

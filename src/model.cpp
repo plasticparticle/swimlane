@@ -67,6 +67,30 @@ const QVector<TypeInfo> kTypes = {
     T("vc:start", "Chain start", "Value chain", 160, 64),
     T("vc:chevron", "Chain step", "Value chain", 160, 64),
 
+    T("dmn:decision", "Decision", "Decision requirements", 160, 70),
+    T("dmn:inputData", "Input data", "Decision requirements", 150, 50),
+    T("dmn:businessKnowledgeModel", "Business knowledge", "Decision requirements", 160, 60),
+    T("dmn:knowledgeSource", "Knowledge source", "Decision requirements", 150, 64),
+
+    T("cmmn:casePlan", "Case", "Case model", 520, 320),
+    T("cmmn:stage", "Stage", "Case model", 320, 200),
+    T("cmmn:humanTask", "Human task", "Case model", 120, 80),
+    T("cmmn:processTask", "Process task", "Case model", 120, 80),
+    T("cmmn:caseTask", "Case task", "Case model", 120, 80),
+    T("cmmn:decisionTask", "Decision task", "Case model", 120, 80),
+    T("cmmn:task", "Task", "Case model", 120, 80),
+    T("cmmn:milestone", "Milestone", "Case model", 120, 40),
+    T("cmmn:eventListener", "Event listener", "Case model", 36, 36),
+    T("cmmn:timerListener", "Timer listener", "Case model", 36, 36),
+    T("cmmn:userListener", "User listener", "Case model", 36, 36),
+    T("cmmn:caseFileItem", "Case file item", "Case model", 60, 70),
+    T("cmmn:entryCriterion", "Entry criterion", "Case model", 20, 28),
+    T("cmmn:exitCriterion", "Exit criterion", "Case model", 20, 28),
+
+    E("dmn:informationRequirement", "Information requirement"),
+    E("dmn:knowledgeRequirement", "Knowledge requirement"),
+    E("dmn:authorityRequirement", "Authority requirement"),
+    E("cmmn:connector", "Connector"),
     E("bpmn:sequenceFlow", "Sequence flow"),
     E("bpmn:messageFlow", "Message flow"),
     E("bpmn:association", "Association"),
@@ -110,13 +134,18 @@ bool isArtifact(const QString &type) {
     return type == "bpmn:textAnnotation" || type == "bpmn:group" || type == "bpmn:dataObjectReference"
         || type == "bpmn:dataStoreReference";
 }
+bool isFrame(const QString &type) { return type == "cmmn:casePlan" || type == "cmmn:stage"; }
+QString family(const QString &type) {
+    const QString prefix = type.section(':', 0, 0);
+    return prefix == "dmn" || prefix == "cmmn" ? prefix : prefix == "bpmn" ? prefix : QString("other");
+}
 bool isAuxEdge(const QString &type) {
     return type == "bpmn:messageFlow" || type == "bpmn:association" || type == "bpmn:dataInputAssociation"
         || type == "bpmn:dataOutputAssociation";
 }
 bool labelOutside(const QString &type) {
     return isEvent(type) || isGateway(type) || type == "bpmn:dataObjectReference" || type == "bpmn:dataStoreReference"
-        || type == "bpmn:conversation" || type == "flow:connector";
+        || type == "bpmn:conversation" || type == "flow:connector" || type.endsWith("Listener") || type == "cmmn:caseFileItem";
 }
 bool isDecision(const QString &type) {
     return isGateway(type) || type == "flow:decision" || type == "epc:xor" || type == "epc:and" || type == "epc:or";
@@ -161,6 +190,13 @@ QString edgeTypeFor(const QString &s, const QString &t, bool samePool) {
     if (sData && tData) return "bpmn:association";
     if (isBpmn(s) && isBpmn(t))
         return samePool && !isContainer(s) && !isContainer(t) ? "bpmn:sequenceFlow" : "bpmn:messageFlow";
+    if (s.startsWith("dmn:") && t.startsWith("dmn:")) {
+        if (s == "dmn:knowledgeSource" || t == "dmn:knowledgeSource") return "dmn:authorityRequirement";
+        if (s == "dmn:businessKnowledgeModel") return "dmn:knowledgeRequirement";
+        return "dmn:informationRequirement";
+    }
+    if (s.startsWith("cmmn:") && t.startsWith("cmmn:"))
+        return "cmmn:connector";
     return "flow:line";
 }
 

@@ -8,7 +8,8 @@ vectors at any zoom, and lets you edit them by hand or by talking to Claude
 or GitHub Copilot in a side panel.
 
 - **Notations:** BPMN 2.0 (processes, collaborations with pools and lanes,
-  choreography tasks, conversations), EPC, flowcharts, value chains.
+  choreography tasks, conversations), DMN decision models with their
+  decision tables, CMMN case models, EPC, flowcharts, value chains.
 - **Opens anything BPMN:** a file without layout information is arranged
   automatically, left to right, lanes as rows.
 - **Vector all the way:** the same painter draws the screen and the SVG, PDF,
@@ -106,8 +107,11 @@ and travel with the project (add `.swimlane/versions/` to `.gitignore` if git
 already is your history; `.swimlane/palette.json` is worth keeping). For a diagram outside a project they go to
 `~/.local/share/swimlane/versions`.
 
-Only diagrams are versioned. Notes and other files are edited in other apps,
-and Swimlane keeps no copies of those.
+Notes in a project (Markdown, plain text, and CSV files up to 512 KB) are
+versioned too: Swimlane keeps a copy whenever it sees that one changed,
+while the project is open. Right-click a note and choose **Earlier
+versions…** to put an older state back; the state it had just before is
+kept as well. Images, PDFs, and other files are not versioned.
 
 ## Notes, data, and sticky notes
 
@@ -116,8 +120,9 @@ fields:
 
 - **Notes**: free text in Markdown, for background, rules, and open
   questions.
-- **Data**: the data used or produced there, one field per line, for example
-  `orderId: string - the shop's order number`.
+- **Data**: the data used or produced there, as a table with one row per
+  field: name, type, and what it means. **As text** shows the same as plain
+  lines, for example `orderId: string - the shop's order number`.
 
 An element that has either carries a small round mark in the accent colour:
 on its top right corner, in the name strip of a pool or lane, or halfway
@@ -148,8 +153,9 @@ it, and deleting a colour returns those elements to their usual look. A
 palette starts with seven colours.
 
 A project has one palette for all its diagrams, kept in
-`.swimlane/palette.json`. A change shows in the open diagram at once and in
-the others when they are next opened; a colour deleted in one diagram is
+`.swimlane/palette.json`. A change shows in the open diagram at once, in
+other Swimlane windows within a couple of seconds, and in the other
+diagrams when they are next opened; a colour deleted in one diagram is
 gone from all of them. The first diagram in which you use a colour gives the
 project its palette. Each diagram also carries a copy in its own file, so it
 keeps its colours when it leaves the project. A diagram outside a project
@@ -167,9 +173,41 @@ a label, or the name of the colour, so `manual` or `red` find what you
 tagged or coloured. `Enter` and the arrow keys walk through the hits, `Esc`
 ends the search.
 
+To ask for exactly one label or colour, write `label:manual` or
+`color:red` (quotes keep words together: `label:"needs review"`), or pick
+them from **Filter** in the search bar. With a project open, the search
+also lists the project's other diagrams that hold a match; a click opens
+that diagram with the search still on.
+
 In a BPMN file the colour and labels are attributes in Swimlane's own
-namespace (`swim:color`, `swim:labels`, and `swim:palette` on the root),
-which other BPMN tools ignore: there the diagram appears uncoloured.
+namespace (`swim:color`, `swim:labels`, and `swim:palette` on the root).
+The colour is also written the way bpmn.io-based tools such as Camunda
+Modeler read it, so the diagram is coloured there too. Colours set in
+those tools are not read into the palette.
+
+## Decisions and cases
+
+**DMN.** A `.dmn` file opens as its decision requirements diagram:
+decisions, input data, business knowledge, and knowledge sources, joined by
+their requirements. A file without a drawing is arranged automatically. A
+decision that holds a table carries a small grid in its corner; **Decision
+table…** in its properties opens the table, where you edit cells, add and
+remove rules, inputs, and outputs, and set the hit policy. Each change is
+one undo step. Saving writes a `.dmn` file again.
+
+Swimlane writes what it models: names, descriptions, requirements, tables,
+literal expressions, and type references. Anything else a DMN file from
+another tool holds (extension elements, further diagrams, contexts and
+other boxed expressions) is not written back, so save under a new name if
+the file came from elsewhere. The copy kept under **Versions** has the
+original either way.
+
+**CMMN.** A `.cmmn` file opens with its drawing: the case, stages, tasks,
+milestones, listeners, entry and exit criteria, and case file items. What
+stands in a stage or case moves with it. Swimlane reads CMMN but does not
+write it; an edited case is saved as a `.swim` file.
+
+Both notations are also in the shape palette, to draw from scratch.
 
 ## Flows and connection points
 
@@ -192,6 +230,26 @@ those flows redrawn on opening (the file itself changes only when you save).
 The flow bends around the shape to reach the side you chose. An end placed
 by hand keeps its place when shapes move; "Route automatically again" in the
 properties hands it back.
+
+The path in between can be bent by hand too. A selected flow shows a small
+bar on each stretch; drag a stretch sideways and it stays there. Where it
+ends on a task or another shape with straight sides, the end slides along
+that side; on an event or gateway a short stub stays and the bend begins
+after it. When a shape moves, the ends follow and the bends are kept as long
+as they still make sense; otherwise the flow is routed afresh. `Ctrl+R`,
+Auto layout, and "Route automatically again" give the path back to Swimlane.
+
+## Lanes and sub-processes
+
+Select a lane and drag the bar on its lower edge to make that lane taller
+or lower; the lanes below and the pool follow. A lane never gets lower than
+what stands in it.
+
+A collapsed sub-process that has steps inside shows **Show the steps
+inside** in its properties. That opens it up: the steps are arranged in the
+order of their flow, the sub-process grows around them, and what stood to
+its right moves over. **Close it again** hides the inside, which stays in
+the file.
 
 ## The assistant
 
@@ -291,19 +349,21 @@ can ask it in any project to create or revise a process model.
 - **`.bpmn`, `.bpmn2`, `.xml`**: BPMN 2.0. What Swimlane does not model
   (extension elements, expressions, vendor attributes from Camunda and
   others) is kept and written back unchanged.
-- **`.swim`**: Swimlane's own JSON format. EPC, flowchart, and value-chain
-  shapes need it, because BPMN files cannot hold them.
+- **`.dmn`**: DMN decision models, read and written.
+- **`.cmmn`**: CMMN case models, read only.
+- **`.swim`**: Swimlane's own JSON format. Case models, EPC, flowchart, and
+  value-chain shapes need it, because BPMN files cannot hold them.
 
 Saving is atomic, and opening a file never changes it.
 
 ## What it does not do yet
 
-- DMN decision tables and CMMN case models.
-- Opening up collapsed sub-processes that come without a drawing; their
-  contents stay in the file, but are not shown.
-- Hand-placed bends in the middle of a flow: you choose where a flow docks,
-  the path between the two ends is routed for you.
-- Resizing single lanes; resize the pool, or let `Ctrl+L` arrange it.
+- Writing CMMN files, and DMN content beyond requirements diagrams, decision
+  tables, and literal expressions.
+- Arranging the steps inside a sub-process to your liking is by hand; opening
+  one up places them in simple columns.
+- Resizing lanes in a vertical pool; Auto layout arranges those.
+- Reading colours set in other BPMN tools.
 
 ## Development
 

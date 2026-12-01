@@ -21,7 +21,7 @@ namespace {
 bool openContainer(const Node &n) {
     if (n.hidden())
         return false;
-    if (n.type == "bpmn:participant" || n.type == "bpmn:lane")
+    if (n.type == "bpmn:participant" || n.type == "bpmn:lane" || Types::isFrame(n.type))
         return true;
     return Types::isSubProcess(n.type) && !n.props.value("collapsed").toBool() && n.rect.width() > 180;
 }
@@ -196,7 +196,7 @@ bool Document::save() {
 bool Document::saveAs(const QString &path) {
     QString target = path;
     if (QFileInfo(target).suffix().isEmpty())
-        target += m_diagram.hasNonBpmn() ? ".swim" : ".bpmn";
+        target += "." + saveSuffix();
     QString error;
     // What is on disk before the first save here is a version too, so the
     // file as it arrived can always be brought back.
@@ -247,6 +247,31 @@ bool Document::exportTo(const QString &path, bool dark) {
     }
     say(tr("Exported %1").arg(QFileInfo(path).fileName()));
     return true;
+}
+
+QString Document::saveSuffix() const {
+    if (!m_diagram.hasNonBpmn())
+        return "bpmn";
+    bool decisions = !m_diagram.nodes.isEmpty();
+    for (const auto &n : m_diagram.nodes) decisions &= n.type.startsWith("dmn:");
+    for (const auto &e : m_diagram.edges) decisions &= e.type.startsWith("dmn:");
+    return decisions ? "dmn" : "swim";
+}
+
+QString Document::notation() const {
+    QHash<QString, int> count;
+    for (const auto &n : m_diagram.nodes) ++count[n.type.section(':', 0, 0)];
+    QString best = "bpmn";
+    for (auto it = count.begin(); it != count.end(); ++it)
+        if (it.value() > count.value(best)) best = it.key();
+    return best;
+}
+
+bool Document::canSaveInPlace() const {
+    const QString have = QFileInfo(m_path).suffix().toLower(), want = saveSuffix();
+    if (m_path.isEmpty() || have == "cmmn")
+        return false;
+    return have == "swim" || have == want || (want == "bpmn" && (have == "bpmn2" || have == "xml"));
 }
 
 QString Document::suggestedName(const QString &suffix) const {
@@ -303,7 +328,10 @@ QVariantMap Document::selected() const {
         info["eventDefinition"] = n->props.value("eventDefinition").toString();
         info["interrupting"] = n->props.value("interrupting", true).toBool();
         info["marker"] = n->props.value("marker").toString();
-        info["container"] = Types::isContainer(n->type);
+        info["container"] = Types::isContainer(n->type) || Types::isFrame(n->type);
+        info["isDecisionShape"] = n->type == "dmn:decision";
+        if (n->props.contains("table")) info["table"] = n->props.value("table");
+        info["ruleCount"] = int(n->props.value("table").toMap().value("rules").toList().size());
         info["isSubProcess"] = Types::isSubProcess(n->type);
         info["collapsed"] = n->props.value("collapsed").toBool();
         info["insideCount"] = Types::isSubProcess(n->type) ? int(m_diagram.descendants(n->id).size()) : 0;
@@ -611,6 +639,12 @@ void Document::setProp(const QString &id, const QString &key, const QVariant &gi
                 if (e.source == own->source && e.id != id)
                     e.props.remove("default");
     touch();
+}
+
+void Document::setTable(const QString &id, const QVariantMap &table) {
+    const Node *n = m_diagram.node(id);
+    if (n && n->type == "dmn:decision")
+        setProp(id, "table", table.isEmpty() ? QVariant() : QVariant(table));
 }
 
 QString Document::addColor(const QString &name, const QString &color) {

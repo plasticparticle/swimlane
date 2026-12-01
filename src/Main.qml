@@ -60,19 +60,18 @@ ApplicationWindow {
         // the open project.
         if (urls.length === 0) return
         if (project.isFolder(urls[0])) { project.openUrl(urls[0]); paletteVisible = true; leftTab = 0 }
-        else if (/\.(bpmn2?|swim|xml)$/i.test(urls[0].toString()) || !project.open) doc.openUrl(urls[0])
+        else if (/\.(bpmn2?|swim|xml|dmn|cmmn)$/i.test(urls[0].toString()) || !project.open) doc.openUrl(urls[0])
         else project.addUrls(urls)
     }
     // A diagram that has no file yet is saved into the project.
     function saveFolder() { return doc.filePath === "" && project.open ? project.path : doc.folder() }
     function saveAs() {
-        files.pickSave(qsTr("Save diagram"), doc.suggestedName(doc.needsNativeFormat() ? "swim" : "bpmn"), saveFolder(), "save")
+        files.pickSave(qsTr("Save diagram"), doc.suggestedName(doc.saveSuffix()), saveFolder(), "save")
     }
     function save() {
         // BPMN files cannot hold EPC or flowchart shapes, so those diagrams
         // ask for a .swim file instead of failing.
-        const bpmnFile = !doc.filePath.endsWith(".swim")
-        if (doc.filePath === "" || (bpmnFile && doc.needsNativeFormat())) saveAs()
+        if (!doc.canSaveInPlace()) saveAs()
         else doc.save()
     }
     function exportAs(suffix) {
@@ -880,7 +879,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             currentIndex: win.sideTab
-                            InspectorPanel { onReveal: (id) => canvas.reveal(id) }
+                            InspectorPanel { onReveal: (id) => canvas.reveal(id); onOpenTable: (id) => tableEditor.openFor(id) }
                             ChatPanel { id: chat }
                         }
                     }
@@ -906,6 +905,8 @@ ApplicationWindow {
         }
     }
 
+    TableEditor { id: tableEditor; objectName: "tableEditor" }
+
     Dialog {
         id: discardDialog
         anchors.centerIn: parent
@@ -928,7 +929,7 @@ ApplicationWindow {
                 discardDialog.close()
                 // With a known file the action follows at once; otherwise it
                 // waits for the save dialog.
-                if (doc.filePath !== "" && !(doc.needsNativeFormat() && !doc.filePath.endsWith(".swim"))) {
+                if (doc.canSaveInPlace()) {
                     const a = win.pendingAction
                     win.pendingAction = ""
                     if (doc.save()) win.run(a)

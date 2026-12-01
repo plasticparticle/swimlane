@@ -1024,6 +1024,76 @@ private slots:
         QVERIFY(d.node("In3")->rect.right() < d.node("In4")->rect.left());
     }
 
+    void decisionsAndTheirTablesSurviveADmnFile()
+    {
+        Document doc;
+        QVERIFY(doc.open(QFINDTESTDATA("../examples/discount.dmn")));
+        const Diagram &d = doc.diagram();
+        QCOMPARE(d.nodes.size(), 6);
+        QCOMPARE(d.edges.size(), 5);
+        QCOMPARE(d.node("Loyalty")->props.value("expression").toString(), QString("score(customer.orders)"));
+        const QVariantMap table = d.node("Discount")->props.value("table").toMap();
+        QCOMPARE(table.value("hitPolicy").toString(), QString("FIRST"));
+        QCOMPARE(table.value("inputs").toList().size(), 2);
+        QCOMPARE(table.value("rules").toList().size(), 4);
+        QCOMPARE(table.value("rules").toList().first().toList().value(1).toString(), QString(">= 1000"));
+        // Laid out, since the file has no drawing.
+        QVERIFY(!d.node("Discount")->rect.intersects(d.node("Loyalty")->rect));
+        QCOMPARE(doc.saveSuffix(), QString("dmn"));
+
+        // Change a cell, save as DMN, read it back.
+        doc.select("Discount");
+        QVariantMap changed = doc.selected().value("table").toMap();
+        QVariantList rules = changed.value("rules").toList();
+        QVariantList first = rules.first().toList();
+        first[2] = "20";
+        rules[0] = QVariant(first);
+        changed["rules"] = rules;
+        doc.setTable("Discount", changed);
+        QTemporaryDir dir;
+        QVERIFY(doc.saveAs(dir.path() + "/out.dmn"));
+        Document again;
+        QVERIFY(again.open(dir.path() + "/out.dmn"));
+        const QVariantMap back = again.diagram().node("Discount")->props.value("table").toMap();
+        QCOMPARE(back.value("rules").toList().first().toList().value(2).toString(), QString("20"));
+        QCOMPARE(back.value("inputs").toList().first().toMap().value("typeRef").toString(), QString("string"));
+        QCOMPARE(again.diagram().edges.size(), 5);
+        QCOMPARE(again.diagram().edge("Req_4")->type, QString("dmn:knowledgeRequirement"));
+        QCOMPARE(again.diagram().node("Discount")->rect, d.node("Discount")->rect);
+        QCOMPARE(again.diagram().node("Discount")->props.value("notes").toString(), QString("How much a customer gets off the list price."));
+        // A task does not fit into a DMN file.
+        again.addNode("bpmn:task", 0, 0);
+        QCOMPARE(again.saveSuffix(), QString("swim"));
+        QVERIFY(!again.canSaveInPlace());
+    }
+
+    void aCaseModelIsReadWithItsDrawing()
+    {
+        Document doc;
+        QVERIFY(doc.open(QFINDTESTDATA("../examples/complaint.cmmn")));
+        const Diagram &d = doc.diagram();
+        QCOMPARE(d.node("Plan")->type, QString("cmmn:casePlan"));
+        QCOMPARE(d.node("PI_repair")->type, QString("cmmn:stage"));
+        QCOMPARE(d.node("PI_inspect")->parent, QString("PI_repair"));
+        QCOMPARE(d.node("PI_inspect")->name, QString("Inspect the bike"));
+        QCOMPARE(d.node("PI_record")->rect, QRectF(140, 170, 120, 80));
+        QCOMPARE(d.node("PI_withdrawn")->type, QString("cmmn:userListener"));
+        QCOMPARE(d.node("Entry_solved")->type, QString("cmmn:entryCriterion"));
+        // The sentries become connectors.
+        QCOMPARE(d.edges.size(), 2);
+        QCOMPARE(d.edges.first().type, QString("cmmn:connector"));
+        // Read, not written: saving asks for Swimlane's own format.
+        QVERIFY(!doc.canSaveInPlace());
+        QCOMPARE(doc.saveSuffix(), QString("swim"));
+        // What stands in a stage moves with it.
+        const QRectF inner = d.node("PI_inspect")->rect;
+        doc.setSelection({"PI_repair"});
+        doc.beginMove();
+        doc.moveBy(QPointF(20, 10));
+        doc.endMove();
+        QCOMPARE(d.node("PI_inspect")->rect, inner.translated(20, 10));
+    }
+
     void themeFallsBack()
     {
         QTemporaryDir dir;

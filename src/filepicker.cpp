@@ -94,7 +94,7 @@ void FilePicker::pickFiles(const QString &title) {
 void FilePicker::pickOpen(const QString &title) {
     m_kind = Kind::Open;
     QList<Filter> filters{
-        {tr("Process diagrams"), {{0, "*.bpmn"}, {0, "*.bpmn2"}, {0, "*.xml"}, {0, "*.swim"}}},
+        {tr("Process diagrams"), {{0, "*.bpmn"}, {0, "*.bpmn2"}, {0, "*.xml"}, {0, "*.swim"}, {0, "*.dmn"}, {0, "*.cmmn"}}},
         {tr("All files"), {{0, "*"}}},
     };
     call("OpenFile", title, {{"filters", QVariant::fromValue(filters)}});

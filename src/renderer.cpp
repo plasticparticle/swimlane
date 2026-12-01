@@ -286,8 +286,9 @@ void paintEdge(QPainter &p, const Diagram &d, const Edge &e, const Style &s, int
         return;
     const QColor own = d.colorOf(e.props);
     const QColor line = own.isValid() ? own : mix(s.stroke, s.background, 0.12);
-    const bool message = e.type == "bpmn:messageFlow";
-    const bool dotted = e.type == "bpmn:association" || e.type.startsWith("bpmn:data");
+    const bool dashed = e.type == "dmn:knowledgeRequirement" || e.type == "dmn:authorityRequirement";
+    const bool message = e.type == "bpmn:messageFlow" || dashed;
+    const bool dotted = e.type == "bpmn:association" || e.type.startsWith("bpmn:data") || e.type == "cmmn:connector";
     QPen stroke = pen(line, own.isValid() ? 2.0 : 1.5);
     if (message) stroke.setDashPattern({5, 4});
     if (dotted) stroke.setDashPattern({0.5, 3.5});
@@ -302,15 +303,24 @@ void paintEdge(QPainter &p, const Diagram &d, const Edge &e, const Style &s, int
         const QString direction = e.props.value("_attrs").toMap().value("associationDirection").toString();
         if (direction == "One" || direction == "Both") arrow(p, prev, last, line, s.background, 2);
         if (direction == "Both") arrow(p, second, first, line, s.background, 2);
+    } else if (e.type == "dmn:authorityRequirement") {
+        p.setPen(Qt::NoPen);
+        p.setBrush(line);
+        p.drawEllipse(last, 4, 4);
+        return;
+    } else if (e.type == "cmmn:connector") {
+        return;
     } else {
-        arrow(p, prev, last, line, s.background, message ? 1 : dotted ? 2 : 0);
+        arrow(p, prev, last, line, s.background, dashed ? 2 : message ? 1 : dotted ? 2 : 0);
     }
     const double len = std::hypot(second.x() - first.x(), second.y() - first.y());
     if (len < 1)
         return;
     const QPointF u((second.x() - first.x()) / len, (second.y() - first.y()) / len), n(-u.y(), u.x());
     p.setPen(pen(line, 1.4));
-    if (message) {
+    if (dashed) {
+        return;
+    } else if (message) {
         p.setBrush(s.background);
         p.drawEllipse(first + u * 4.5, 4.5, 4.5);
     } else if (e.props.value("default").toBool()) {
@@ -813,6 +823,106 @@ void paintNode(QPainter &p, const Diagram &d, const Node &n, const Style &base) 
         p.setBrush(tint(s.intermediate));
         p.drawPolygon(QPolygonF{QPointF(r.left() + 16, r.top()), r.topRight(), QPointF(r.right() - 16, r.bottom()), r.bottomLeft()});
         inside(r.adjusted(18, 4, -18, -4));
+    } else if (t == "dmn:decision" || t == "dmn:inputData" || t == "dmn:businessKnowledgeModel" || t == "dmn:knowledgeSource") {
+        const QColor col = t == "dmn:decision" ? s.intermediate : t == "dmn:inputData" ? s.start
+                         : t == "dmn:businessKnowledgeModel" ? s.gateway : s.data;
+        p.setPen(pen(col, 1.6));
+        p.setBrush(tint(col));
+        if (t == "dmn:decision") {
+            p.drawRect(r);
+            // A small grid says: a decision table is stored here.
+            if (n.props.contains("table")) {
+                const QRectF g(r.left() + 7, r.top() + 7, 16, 12);
+                p.setBrush(Qt::NoBrush);
+                p.setPen(pen(col, 1.1));
+                p.drawRect(g);
+                p.drawLine(QPointF(g.left(), g.top() + 4), QPointF(g.right(), g.top() + 4));
+                p.drawLine(QPointF(g.left() + 6, g.top()), QPointF(g.left() + 6, g.bottom()));
+            }
+        } else if (t == "dmn:inputData") {
+            p.drawRoundedRect(r, r.height() / 2, r.height() / 2);
+        } else if (t == "dmn:businessKnowledgeModel") {
+            const double k = 14;
+            p.drawPolygon(QPolygonF{QPointF(r.left() + k, r.top()), r.topRight(), QPointF(r.right(), r.bottom() - k),
+                                    QPointF(r.right() - k, r.bottom()), r.bottomLeft(), QPointF(r.left(), r.top() + k)});
+        } else {
+            QPainterPath sheet;
+            sheet.moveTo(r.topLeft());
+            sheet.lineTo(r.topRight());
+            sheet.lineTo(r.right(), r.bottom() - 8);
+            sheet.cubicTo(r.left() + r.width() * 0.7, r.bottom() - 20, r.left() + r.width() * 0.3, r.bottom() + 8, r.left(), r.bottom() - 4);
+            sheet.closeSubpath();
+            p.drawPath(sheet);
+        }
+        inside(r.adjusted(8, 4, -8, t == "dmn:knowledgeSource" ? -12 : -4));
+    } else if (Types::isFrame(t)) {
+        const QColor col = s.task;
+        p.setPen(pen(col, 1.6));
+        if (t == "cmmn:casePlan") {
+            // A case is drawn as a folder: a tab with the name on a sheet.
+            const QRectF tab(r.left() + 16, r.top() - 22, std::min(r.width() - 32, std::max(120.0, measure(n.name, 400, 12).width() + 28)), 22);
+            p.setBrush(s.header);
+            p.drawPolygon(QPolygonF{tab.bottomLeft(), QPointF(tab.left() + 8, tab.top()), QPointF(tab.right() - 8, tab.top()), tab.bottomRight()});
+            p.setBrush(s.lane);
+            p.drawRect(r);
+            text(p, tab, n.name, font(12, true), s.text);
+        } else {
+            const double k = 16;
+            p.setBrush(s.lane);
+            p.drawPolygon(QPolygonF{QPointF(r.left() + k, r.top()), QPointF(r.right() - k, r.top()), QPointF(r.right(), r.top() + k),
+                                    QPointF(r.right(), r.bottom() - k), QPointF(r.right() - k, r.bottom()), QPointF(r.left() + k, r.bottom()),
+                                    QPointF(r.left(), r.bottom() - k), QPointF(r.left(), r.top() + k)});
+            text(p, QRectF(r.left() + 20, r.top() + 6, r.width() - 40, 20), n.name, font(12, true), s.text, Qt::AlignLeft | Qt::AlignTop);
+        }
+    } else if (t == "cmmn:humanTask" || t == "cmmn:processTask" || t == "cmmn:caseTask" || t == "cmmn:decisionTask" || t == "cmmn:task") {
+        p.setPen(pen(s.task, 1.6));
+        p.setBrush(s.surface);
+        p.drawRoundedRect(r, 9, 9);
+        const QRectF icon(r.left() + 8, r.top() + 8, 16, 16);
+        p.setPen(pen(s.task, 1.2));
+        p.setBrush(Qt::NoBrush);
+        if (t == "cmmn:humanTask") {
+            taskIcon(p, "bpmn:userTask", icon, s.task, s.surface);
+        } else if (t == "cmmn:processTask") {
+            p.drawPolygon(QPolygonF{icon.topLeft(), QPointF(icon.right() - 5, icon.top()), QPointF(icon.right(), icon.center().y()),
+                                    QPointF(icon.right() - 5, icon.bottom()), icon.bottomLeft(), QPointF(icon.left() + 5, icon.center().y())});
+        } else if (t == "cmmn:caseTask") {
+            p.drawRect(icon.adjusted(0, 4, 0, 0));
+            p.drawLine(QPointF(icon.left(), icon.top() + 4), QPointF(icon.left() + 3, icon.top() + 1));
+            p.drawLine(QPointF(icon.left() + 3, icon.top() + 1), QPointF(icon.left() + 9, icon.top() + 1));
+            p.drawLine(QPointF(icon.left() + 9, icon.top() + 1), QPointF(icon.left() + 11, icon.top() + 4));
+        } else if (t == "cmmn:decisionTask") {
+            p.drawRect(icon.adjusted(0, 2, 0, -2));
+            p.drawLine(QPointF(icon.left(), icon.top() + 6), QPointF(icon.right(), icon.top() + 6));
+            p.drawLine(QPointF(icon.left() + 6, icon.top() + 2), QPointF(icon.left() + 6, icon.bottom() - 2));
+        }
+        inside(r.adjusted(6, 4, -6, -4));
+    } else if (t == "cmmn:milestone") {
+        p.setPen(pen(s.start, 1.6));
+        p.setBrush(tint(s.start));
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2);
+        inside(r.adjusted(10, 2, -10, -2));
+    } else if (t == "cmmn:eventListener" || t == "cmmn:timerListener" || t == "cmmn:userListener") {
+        const QColor col = s.intermediate;
+        p.setPen(pen(col, 1.4));
+        p.setBrush(tint(col));
+        p.drawEllipse(c, r.width() / 2, r.height() / 2);
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(c, r.width() / 2 - 3.2, r.height() / 2 - 3.2);
+        if (t == "cmmn:timerListener") eventIcon(p, "timer", c, r.width() / 2, false, col, tint(col));
+        else if (t == "cmmn:userListener") taskIcon(p, "bpmn:userTask", QRectF(c.x() - 8, c.y() - 8, 16, 16), col, tint(col));
+        outside();
+    } else if (t == "cmmn:caseFileItem") {
+        const double fold = 14;
+        p.setPen(pen(s.data, 1.5));
+        p.setBrush(tint(s.data));
+        p.drawPolygon(QPolygonF{r.topLeft(), QPointF(r.right() - fold, r.top()), QPointF(r.right(), r.top() + fold), r.bottomRight(), r.bottomLeft()});
+        p.drawPolyline(QPolygonF{QPointF(r.right() - fold, r.top()), QPointF(r.right() - fold, r.top() + fold), QPointF(r.right(), r.top() + fold)});
+        outside();
+    } else if (t == "cmmn:entryCriterion" || t == "cmmn:exitCriterion") {
+        p.setPen(pen(s.stroke, 1.4));
+        p.setBrush(t == "cmmn:exitCriterion" ? s.stroke : s.background);
+        p.drawPolygon(diamond(r));
     } else if (t == "flow:document") {
         QPainterPath sheet;
         sheet.moveTo(r.topLeft());
@@ -864,7 +974,7 @@ void paint(QPainter &p, const Diagram &d, const Style &s, const QSet<QString> *h
         if (n.hidden())
             continue;
         const int rank = n.type == "bpmn:participant" ? 0 : n.type == "bpmn:lane" ? 1
-                       : (n.type == "bpmn:group" || expanded(n)) ? 2 : n.type == "bpmn:boundaryEvent" ? 4 : 3;
+                       : (n.type == "bpmn:group" || expanded(n) || Types::isFrame(n.type)) ? 2 : n.type == "bpmn:boundaryEvent" ? 4 : 3;
         order.append({rank, depthOf(d, n), i});
     }
     std::stable_sort(order.begin(), order.end(), [](const Entry &a, const Entry &b) {
