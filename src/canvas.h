@@ -1,0 +1,125 @@
+#pragma once
+
+#include <QColor>
+#include <QQuickPaintedItem>
+
+#include "document.h"
+
+// The drawing surface: paints the diagram as vectors at any zoom, and turns
+// mouse and wheel input into panning, selecting, moving, resizing, and
+// connecting.
+class Canvas : public QQuickPaintedItem {
+    Q_OBJECT
+    Q_PROPERTY(Document *document READ document WRITE setDocument NOTIFY documentChanged)
+    Q_PROPERTY(double zoom READ zoom NOTIFY viewChanged)
+    Q_PROPERTY(bool dark READ dark WRITE setDark NOTIFY darkChanged)
+    Q_PROPERTY(QColor accent READ accent WRITE setAccent NOTIFY accentChanged)
+    Q_PROPERTY(bool connecting READ connecting NOTIFY connectingChanged)
+    Q_PROPERTY(QRectF selectionRect READ selectionRect NOTIFY overlayChanged)
+
+public:
+    explicit Canvas(QQuickItem *parent = nullptr);
+
+    Document *document() const { return m_doc; }
+    void setDocument(Document *document);
+    double zoom() const { return m_zoom; }
+    bool dark() const { return m_dark; }
+    void setDark(bool dark);
+    QColor accent() const { return m_accent; }
+    void setAccent(const QColor &accent);
+    bool connecting() const { return !m_connectFrom.isEmpty(); }
+    QRectF selectionRect() const;
+
+    void paint(QPainter *painter) override;
+
+    Q_INVOKABLE void fit();
+    Q_INVOKABLE void zoomBy(double factor);
+    Q_INVOKABLE void zoomAt(double factor, double x, double y);
+    Q_INVOKABLE void resetZoom();
+    Q_INVOKABLE void startConnect();
+    Q_INVOKABLE void cancel();
+    // Where something new should land: under the pointer when it is over the
+    // drawing, in the middle of the view otherwise.
+    Q_INVOKABLE QPointF insertPoint() const;
+    Q_INVOKABLE QPointF toScene(double x, double y) const;
+    Q_INVOKABLE QRectF itemRect(const QString &id) const;
+    Q_INVOKABLE void reveal(const QString &id);
+
+signals:
+    void documentChanged();
+    void viewChanged();
+    void darkChanged();
+    void accentChanged();
+    void connectingChanged();
+    void overlayChanged();
+    void editRequested(const QString &id);
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void hoverMoveEvent(QHoverEvent *event) override;
+    void hoverLeaveEvent(QHoverEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
+
+private:
+    enum class Mode { Idle, Pan, Move, Resize, Lasso, EdgeEnd };
+
+    QPointF scene(const QPointF &item) const { return (item - m_offset) / m_zoom; }
+    QString nodeAt(const QPointF &scenePoint, bool wholePools) const;
+    QString edgeAt(const QPointF &scenePoint) const;
+    QString hit(const QPointF &scenePoint) const;
+    int handleAt(const QPointF &scenePoint) const;
+    int edgeEndAt(const QPointF &scenePoint) const;
+    const Edge *selectedEdge() const;
+    const QHash<QString, QRectF> &labels() const;
+    const Node *resizable() const;
+    void refresh();
+
+    Document *m_doc = nullptr;
+    double m_zoom = 1;
+    QPointF m_offset;
+    bool m_dark = true;
+    QColor m_accent{"#FFD60A"};
+    bool m_fitPending = false, m_openAtStart = false;
+    int m_fitMode = 0;
+    mutable QHash<QString, QRectF> m_labels;
+    mutable int m_labelRevision = -1;
+
+    Mode m_mode = Mode::Idle;
+    QPointF m_pressItem, m_pressScene, m_pressOffset, m_cursor;
+    bool m_hovered = false, m_dragged = false;
+    int m_handle = -1;
+    QRectF m_resizeStart;
+    QString m_hover, m_connectFrom, m_pressHit;
+    bool m_toggle = false;
+};
+
+// One element drawn small, for the palette.
+class ShapeIcon : public QQuickPaintedItem {
+    Q_OBJECT
+    Q_PROPERTY(QString type READ type WRITE setType NOTIFY typeChanged)
+    Q_PROPERTY(QColor accent READ accent WRITE setAccent NOTIFY accentChanged)
+    Q_PROPERTY(bool dark READ dark WRITE setDark NOTIFY accentChanged)
+
+public:
+    bool dark() const { return m_dark; }
+    void setDark(bool dark) { m_dark = dark; emit accentChanged(); update(); }
+    explicit ShapeIcon(QQuickItem *parent = nullptr) : QQuickPaintedItem(parent) { setAntialiasing(true); }
+    QString type() const { return m_type; }
+    void setType(const QString &type) { m_type = type; emit typeChanged(); update(); }
+    QColor accent() const { return m_accent; }
+    void setAccent(const QColor &accent) { m_accent = accent; emit accentChanged(); update(); }
+    void paint(QPainter *painter) override;
+
+signals:
+    void typeChanged();
+    void accentChanged();
+
+private:
+    QString m_type;
+    QColor m_accent{"#FFD60A"};
+    bool m_dark = true;
+};

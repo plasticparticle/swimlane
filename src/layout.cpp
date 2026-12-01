@@ -1,0 +1,711 @@
+#include "layout.h"
+
+#include <QHash>
+#include <QLineF>
+#include <QSet>
+#include <algorithm>
+#include <climits>
+#include <cmath>
+#include <functional>
+
+#include "renderer.h"
+#include "router.h"
+
+namespace {
+
+const double kGap = 60, kRealRow = 120, kThinRow = 40, kHeader = 30, kPad = 40, kPoolGap = 60;
+
+void simplify(QVector<QPointF> &pts) {
+    QVector<QPointF> out;
+    for (const auto &p : pts) {
+        if (!out.isEmpty() && std::abs(out.last().x() - p.x()) < 0.5 && std::abs(out.last().y() - p.y()) < 0.5)
+            continue;
+        while (out.size() >= 2) {
+            const QPointF a = out[out.size() - 2], b = out.last();
+            const bool sameX = std::abs(a.x() - b.x()) < 0.5 && std::abs(b.x() - p.x()) < 0.5;
+            const bool sameY = std::abs(a.y() - b.y()) < 0.5 && std::abs(b.y() - p.y()) < 0.5;
+            if (!sameX && !sameY)
+                break;
+            out.removeLast();
+        }
+        out << p;
+    }
+    pts = out;
+}
+
+struct Link {
+    int u, v, edge;
+    bool direct;
+    bool rev = false;
+    QVector<int> layers;
+    int lane = 0, row = -1;
+};
+
+quint64 cell(int lane, int layer, int row) {
+    return (quint64(lane) << 40) | (quint64(layer) << 20) | quint64(row);
+}
+
+// One pool: a layered left-to-right drawing with lanes as bands. Returns the
+// rectangle the pool takes, starting at `origin`.
+QRectF layoutPool(Diagram &d, int participant, const QVector<int> &members, const QVector<int> &memberLane,
+                  const QVector<int> &leafLanes, const QVector<int> &leafDepth, const QVector<int> &innerLanes,
+                  const QHash<QString, QString> &alias, const QPointF &origin, QSet<QString> &routed) {
+    const int n = members.size();
+    QHash<QString, int> local;
+    for (int i = 0; i < n; ++i)
+        local[d.nodes[members[i]].id] = i;
+    auto resolve = [&](const QString &id) {
+        if (local.contains(id)) return local.value(id);
+        return local.value(alias.value(id), -1);
+    };
+
+    QVector<Link> links;
+    for (int ei = 0; ei < d.edges.size(); ++ei) {
+        const Edge &e = d.edges[ei];
+        if (Types::isAuxEdge(e.type))
+            continue;
+        const int u = resolve(e.source), v = resolve(e.target);
+        if (u < 0 || v < 0 || u == v)
+            continue;
+        links << Link{u, v, ei, local.contains(e.source) && local.contains(e.target), false, {}, 0, -1};
+    }
+
+    // Edges that close a loop are turned around for layering, and drawn
+    // backwards through a channel of their own afterwards.
+    QVector<QVector<int>> adj(n);
+    QVector<int> indeg(n, 0);
+    for (int li = 0; li < links.size(); ++li) {
+        adj[links[li].u] << li;
+        ++indeg[links[li].v];
+    }
+    QVector<int> state(n, 0), roots;
+    for (int i = 0; i < n; ++i) if (indeg[i] == 0) roots << i;
+    for (int i = 0; i < n; ++i) if (indeg[i] != 0) roots << i;
+    for (int r : roots) {
+        if (state[r]) continue;
+        QVector<int> stackNode{r}, stackNext{0};
+        state[r] = 1;
+        while (!stackNode.isEmpty()) {
+            const int v = stackNode.last();
+            if (stackNext.last() < adj[v].size()) {
+                Link &link = links[adj[v][stackNext.last()++]];
+                if (state[link.v] == 1) link.rev = true;
+                else if (state[link.v] == 0) {
+                    state[link.v] = 1;
+                    stackNode << link.v;
+                    stackNext << 0;
+                }
+            } else {
+                state[v] = 2;
+                stackNode.removeLast();
+                stackNext.removeLast();
+            }
+        }
+    }
+
+    QVector<QVector<int>> succ(n), pred(n);
+    QVector<int> deg(n, 0), layer(n, 0);
+    for (const auto &l : links) {
+        const int a = l.rev ? l.v : l.u, b = l.rev ? l.u : l.v;
+        succ[a] << b;
+        pred[b] << a;
+        ++deg[b];
+    }
+    QVector<int> queue;
+    for (int i = 0; i < n; ++i) if (deg[i] == 0) queue << i;
+    for (int qi = 0; qi < queue.size(); ++qi) {
+        const int a = queue[qi];
+        for (int b : succ[a]) {
+            layer[b] = std::max(layer[b], layer[a] + 1);
+            if (--deg[b] == 0) queue << b;
+        }
+    }
+    // A source sits right before what it leads to, not at the far left.
+    QHash<int, int> loose;
+    for (int i = 0; i < n; ++i) {
+        if (!pred[i].isEmpty())
+            continue;
+        if (succ[i].isEmpty()) {
+            layer[i] = loose[memberLane[i]]++;
+            continue;
+        }
+        int m = INT_MAX;
+        for (int b : succ[i]) m = std::min(m, layer[b]);
+        layer[i] = std::max(0, m - 1);
+    }
+    int layerCount = 1;
+    for (int i = 0; i < n; ++i) layerCount = std::max(layerCount, layer[i] + 1);
+
+    QSet<quint64> taken;
+    QVector<int> row(n, -1);
+    for (int L = 0; L < layerCount; ++L) {
+        QVector<QPair<int, int>> wanted;
+        for (int i = 0; i < n; ++i) {
+            if (layer[i] != L) continue;
+            int want = INT_MAX;
+            for (int a : pred[i])
+                if (memberLane[a] == memberLane[i] && row[a] >= 0)
+                    want = std::min(want, row[a]);
+            wanted << qMakePair(want == INT_MAX ? 0 : want, i);
+        }
+        std::sort(wanted.begin(), wanted.end());
+        for (const auto &w : wanted) {
+            int r = w.first;
+            while (taken.contains(cell(memberLane[w.second], L, r))) ++r;
+            taken.insert(cell(memberLane[w.second], L, r));
+            row[w.second] = r;
+        }
+    }
+
+    for (int pass = 0; pass < 2; ++pass) {
+        for (auto &l : links) {
+            if (l.rev != (pass == 1))
+                continue;
+            if (l.rev) {
+                for (int L = layer[l.u]; L >= layer[l.v]; --L) l.layers << L;
+                l.lane = memberLane[l.v];
+            } else {
+                for (int L = layer[l.u] + 1; L < layer[l.v]; ++L) l.layers << L;
+                l.lane = memberLane[l.u];
+            }
+            if (l.layers.isEmpty())
+                continue;
+            int r = 0;
+            auto blocked = [&](int candidate) {
+                for (int L : l.layers)
+                    if (taken.contains(cell(l.lane, L, candidate)))
+                        return true;
+                return false;
+            };
+            while (blocked(r)) ++r;
+            for (int L : l.layers) taken.insert(cell(l.lane, L, r));
+            l.row = r;
+        }
+    }
+
+    const int laneCount = std::max<int>(1, leafLanes.size());
+    QVector<QVector<double>> rowH(laneCount);
+    auto need = [&](int lane, int r) {
+        while (rowH[lane].size() <= r) rowH[lane] << kThinRow;
+    };
+    for (int lane = 0; lane < laneCount; ++lane) need(lane, 0);
+    for (int i = 0; i < n; ++i) {
+        need(memberLane[i], row[i]);
+        rowH[memberLane[i]][row[i]] = std::max({rowH[memberLane[i]][row[i]], kRealRow, d.nodes[members[i]].rect.height() + 40});
+    }
+    for (const auto &l : links)
+        if (l.row >= 0) need(l.lane, l.row);
+    // An empty lane still gets a full-height band.
+    for (int lane = 0; lane < laneCount; ++lane)
+        if (rowH[lane].size() == 1) rowH[lane][0] = std::max(rowH[lane][0], kRealRow);
+
+    QVector<double> colW(layerCount, 100), colLeft(layerCount, 0);
+    for (int i = 0; i < n; ++i)
+        colW[layer[i]] = std::max(colW[layer[i]], d.nodes[members[i]].rect.width());
+    int maxDepth = 0;
+    for (int depth : leafDepth) maxDepth = std::max(maxDepth, depth);
+    const double poolHeader = participant >= 0 ? kHeader : 0;
+    const double headerLeft = poolHeader + kHeader * maxDepth;
+    double x = origin.x() + headerLeft + kPad;
+    for (int L = 0; L < layerCount; ++L) {
+        colLeft[L] = x;
+        x += colW[L] + kGap;
+    }
+    const double totalW = x - kGap + kPad - origin.x();
+
+    QVector<double> laneTop(laneCount);
+    QVector<QVector<double>> rowMid(laneCount);
+    double y = origin.y();
+    for (int lane = 0; lane < laneCount; ++lane) {
+        laneTop[lane] = y;
+        for (double h : rowH[lane]) {
+            rowMid[lane] << y + h / 2;
+            y += h;
+        }
+    }
+    const double totalH = y - origin.y();
+
+    for (int i = 0; i < n; ++i) {
+        Node &node = d.nodes[members[i]];
+        const QPointF c(colLeft[layer[i]] + colW[layer[i]] / 2, rowMid[memberLane[i]][row[i]]);
+        node.rect.moveCenter(c);
+    }
+    for (int k = 0; k < leafLanes.size(); ++k) {
+        const double left = origin.x() + poolHeader + (leafDepth[k] - 1) * kHeader;
+        const double bottom = k + 1 < leafLanes.size() ? laneTop[k + 1] : origin.y() + totalH;
+        d.nodes[leafLanes[k]].rect = QRectF(left, laneTop[k], origin.x() + totalW - left, bottom - laneTop[k]);
+    }
+    // Lanes that hold lanes wrap their children; deepest first.
+    for (int k = innerLanes.size() - 1; k >= 0; --k) {
+        Node &lane = d.nodes[innerLanes[k]];
+        QRectF r;
+        for (const auto &child : d.nodes)
+            if (child.type == "bpmn:lane" && child.parent == lane.id)
+                r = r.isNull() ? child.rect : r.united(child.rect);
+        if (!r.isNull())
+            lane.rect = r.adjusted(-kHeader, 0, 0, 0);
+    }
+    const QRectF poolRect(origin.x(), origin.y(), totalW, totalH);
+    if (participant >= 0)
+        d.nodes[participant].rect = poolRect;
+
+    auto gapAfter = [&](int L) { return colLeft[L] + colW[L] + kGap / 2; };
+    auto colMid = [&](int L) { return colLeft[L] + colW[L] / 2; };
+    QVector<int> exits(n, 0);
+    for (const auto &l : links) {
+        if (!l.direct)
+            continue;
+        Edge &e = d.edges[l.edge];
+        const QRectF S = d.nodes[members[l.u]].rect, T = d.nodes[members[l.v]].rect;
+        QVector<QPointF> pts;
+        if (l.rev) {
+            const double channel = rowMid[l.lane][l.row];
+            const double gx1 = gapAfter(layer[l.u]);
+            const double gx2 = colLeft[layer[l.v]] - kGap / 2;
+            pts << QPointF(S.right(), S.center().y()) << QPointF(gx1, S.center().y()) << QPointF(gx1, channel)
+                << QPointF(gx2, channel) << QPointF(gx2, T.center().y()) << QPointF(T.left(), T.center().y());
+        } else {
+            QVector<QPointF> way;
+            for (int L : l.layers) way << QPointF(colMid(L), rowMid[l.lane][l.row]);
+            way << QPointF(T.left(), T.center().y());
+            QPointF cur(S.right(), S.center().y());
+            int curLayer = layer[l.u];
+            const double firstY = way.first().y();
+            bool vertical = Types::isDecision(d.nodes[members[l.u]].type) && std::abs(firstY - cur.y()) > 1;
+            if (vertical) {
+                // A branch leaves a gateway through its tip, unless a
+                // neighbour in the same column stands in the way.
+                const double lo = std::min(firstY, cur.y()), hi = std::max(firstY, cur.y());
+                for (int i = 0; i < n && vertical; ++i) {
+                    const double cy = d.nodes[members[i]].rect.center().y();
+                    if (i != l.u && layer[i] == layer[l.u] && cy > lo - 1 && cy < hi + 1)
+                        vertical = false;
+                }
+            }
+            if (vertical) {
+                const bool down = firstY > cur.y();
+                exits[l.u] |= down ? 2 : 1;
+                pts << QPointF(S.center().x(), down ? S.bottom() : S.top());
+                cur = QPointF(S.center().x(), firstY);
+                pts << cur;
+            } else {
+                pts << cur;
+            }
+            for (int i = 0; i < way.size(); ++i) {
+                if (std::abs(way[i].y() - cur.y()) > 0.5) {
+                    const double gx = gapAfter(curLayer);
+                    pts << QPointF(gx, cur.y()) << QPointF(gx, way[i].y());
+                }
+                pts << way[i];
+                cur = way[i];
+                if (i < l.layers.size()) curLayer = l.layers[i];
+            }
+        }
+        simplify(pts);
+        e.points = pts;
+        routed.insert(e.id);
+    }
+    for (int i = 0; i < n; ++i) {
+        Node &node = d.nodes[members[i]];
+        if (exits[i] == 2) node.props["labelPos"] = "top";
+        else node.props.remove("labelPos");
+    }
+    return poolRect;
+}
+
+}
+
+namespace Layout {
+
+double annotationHeight(const QString &text, double width) {
+    return std::max(30.0, Render::measure(text, width - 16, 12).height() + 14);
+}
+
+void routeEdge(Diagram &d, Edge &e) {
+    const qsizetype index = &e - d.edges.constData();
+    if (index >= 0 && index < d.edges.size())
+        Router::route(d, {int(index)});
+}
+
+void routeEdges(Diagram &d, const QVector<int> &edges) {
+    Router::route(d, edges);
+}
+
+// Makes a pool or lane taller and moves everything beneath it down, so a
+// new step never ends up outside the lane it belongs to.
+static void growDown(Diagram &d, const QString &containerId, double amount) {
+    const double line = d.node(containerId)->rect.bottom();
+    QSet<QString> above;
+    for (const Node *up = d.node(containerId); up; up = d.node(up->parent))
+        above.insert(up->id);
+    QSet<QString> shifted;
+    for (auto &n : d.nodes) {
+        if (above.contains(n.id)) {
+            n.rect.setBottom(n.rect.bottom() + amount);
+        } else if (n.rect.top() >= line - 0.5) {
+            n.rect.translate(0, amount);
+            shifted.insert(n.id);
+        }
+    }
+    for (auto &e : d.edges) {
+        const bool s = shifted.contains(e.source), t = shifted.contains(e.target);
+        if (s && t)
+            for (auto &p : e.points) p.ry() += amount;
+        else if (s || t)
+            routeEdge(d, e);
+    }
+}
+
+void placeNew(Diagram &d, const QStringList &ids) {
+    QSet<QString> pending(ids.begin(), ids.end());
+    QRectF all;
+    for (const auto &n : d.nodes)
+        if (!n.hidden() && !pending.contains(n.id))
+            all = all.isNull() ? n.rect : all.united(n.rect);
+    for (const QString &id : ids) {
+        Node *n = d.node(id);
+        if (!n) continue;
+        if (const TypeInfo *info = Types::info(n->type); info && (n->rect.width() <= 0 || n->rect.height() <= 0))
+            n->rect.setSize(QSizeF(info->w, info->h));
+        const Node *before = nullptr, *after = nullptr;
+        for (const auto &e : d.edges) {
+            if (e.target == id && !pending.contains(e.source) && !before) before = d.node(e.source);
+            if (e.source == id && !pending.contains(e.target) && !after) after = d.node(e.target);
+        }
+        const Node *parent = d.node(n->parent);
+        QPointF c;
+        if (before && !before->hidden()) c = QPointF(before->rect.right() + kGap + n->rect.width() / 2, before->rect.center().y());
+        else if (after && !after->hidden()) c = QPointF(after->rect.left() - kGap - n->rect.width() / 2, after->rect.center().y());
+        else if (parent) c = QPointF(parent->rect.left() + kHeader + kPad + n->rect.width() / 2, parent->rect.center().y());
+        else c = all.isNull() ? QPointF(200, 200) : QPointF(all.left() + n->rect.width() / 2, all.bottom() + 80);
+        // A named lane wins over the neighbour's row.
+        if (parent && Types::isContainer(parent->type) && !parent->rect.contains(c))
+            c.setY(parent->rect.center().y());
+        n->rect.moveCenter(c);
+        for (int guard = 0; guard < 60; ++guard) {
+            bool clash = false;
+            for (const auto &o : d.nodes) {
+                if (o.id == id || o.hidden() || pending.contains(o.id) || Types::isContainer(o.type) || o.type == "bpmn:group"
+                    || (Types::isSubProcess(o.type) && !o.props.value("collapsed").toBool() && o.id == n->parent))
+                    continue;
+                if (o.rect.adjusted(-15, -15, 15, 15).intersects(n->rect)) {
+                    clash = true;
+                    break;
+                }
+            }
+            if (!clash) break;
+            n->rect.translate(0, 100);
+            if (parent && Types::isContainer(parent->type) && n->rect.bottom() + 20 > parent->rect.bottom())
+                break;
+        }
+        if (parent && Types::isContainer(parent->type) && parent->rect.contains(n->rect.center().x(), parent->rect.center().y())
+            && n->rect.bottom() + 20 > parent->rect.bottom()) {
+            // The step itself keeps its place while what lies below moves.
+            const QRectF spot = n->rect;
+            growDown(d, parent->id, spot.bottom() + 20 - parent->rect.bottom());
+            n->rect = spot;
+        }
+        pending.remove(id);
+        all = all.isNull() ? n->rect : all.united(n->rect);
+    }
+    QVector<int> touched;
+    for (int i = 0; i < d.edges.size(); ++i)
+        if (ids.contains(d.edges[i].source) || ids.contains(d.edges[i].target))
+            touched << i;
+    Router::route(d, touched);
+}
+
+// Shapes stay where they are; every flow is drawn afresh. Short flows go
+// first and get the direct ways, messages between pools come last.
+void rerouteAll(Diagram &d, const QVector<int> &only) {
+    QVector<int> list;
+    for (int i = 0; i < d.edges.size(); ++i)
+        if (only.isEmpty() || only.contains(i))
+            list << i;
+    auto span = [&](int i) {
+        const Node *s = d.node(d.edges[i].source), *t = d.node(d.edges[i].target);
+        const double length = s && t ? QLineF(s->rect.center(), t->rect.center()).length() : 0;
+        return (d.edges[i].type == "bpmn:messageFlow" ? 1e7 : 0) + length;
+    };
+    std::stable_sort(list.begin(), list.end(), [&](int a, int b) { return span(a) < span(b); });
+    for (int i : list)
+        d.edges[i].points.clear();
+    Router::route(d, list);
+}
+
+// Flows a file brought along that nobody could read: drawn at a slant, cut
+// through a shape, or ending inside one instead of on its edge.
+static QVector<int> unreadable(const Diagram &d) {
+    QVector<int> bad;
+    for (int i = 0; i < d.edges.size(); ++i) {
+        const Edge &e = d.edges[i];
+        const Node *s = d.node(e.source), *t = d.node(e.target);
+        if (!s || !t || s->hidden() || t->hidden() || e.points.size() < 2 || e.type == "bpmn:association"
+            || e.type.startsWith("bpmn:data"))
+            continue;
+        bool broken = s->rect.adjusted(5, 5, -5, -5).contains(e.points.first())
+                   || t->rect.adjusted(5, 5, -5, -5).contains(e.points.last());
+        for (int k = 0; k + 1 < e.points.size() && !broken; ++k) {
+            const QPointF a = e.points[k], b = e.points[k + 1];
+            if (std::abs(a.x() - b.x()) > 1.5 && std::abs(a.y() - b.y()) > 1.5) {
+                broken = true;
+                break;
+            }
+            const QRectF line = QRectF(a, b).normalized().adjusted(-0.5, -0.5, 0.5, 0.5);
+            for (const auto &n : d.nodes) {
+                if (n.hidden() || Types::isContainer(n.type) || n.type == "bpmn:group" || n.id == e.source || n.id == e.target)
+                    continue;
+                if (Types::isSubProcess(n.type) && !n.props.value("collapsed").toBool() && n.rect.width() > 180)
+                    continue;
+                if (n.rect.adjusted(3, 3, -3, -3).intersects(line)) {
+                    broken = true;
+                    break;
+                }
+            }
+        }
+        if (broken)
+            bad << i;
+    }
+    return bad;
+}
+
+void finishImport(Diagram &d) {
+    if (d.meta.value("needsLayout").toBool()) {
+        autoLayout(d);
+        return;
+    }
+    QVector<int> missing;
+    for (int i = 0; i < d.edges.size(); ++i)
+        if (d.edges[i].points.size() < 2)
+            missing << i;
+    Router::route(d, missing);
+    // A drawing with a few bad flows gets those repaired; one that is bad
+    // throughout is easier to read with all flows drawn the same way.
+    const QVector<int> bad = unreadable(d);
+    int drawn = 0;
+    for (const auto &e : d.edges) drawn += e.points.size() >= 2;
+    if (!bad.isEmpty()) {
+        const bool most = bad.size() * 4 >= drawn;
+        rerouteAll(d, most ? QVector<int>() : bad);
+        d.meta["redrawn"] = most ? drawn : int(bad.size());
+    }
+}
+
+void autoLayout(Diagram &d) {
+    d.meta.remove("needsLayout");
+    // Without a drawing there is no telling how a sub-process was meant to
+    // be opened up, so it is shown collapsed and its inside stays in the file.
+    QSet<QString> closed;
+    for (auto &n : d.nodes)
+        if (Types::isSubProcess(n.type) && (n.rect.width() <= 0 || n.props.value("collapsed").toBool())) {
+            n.props["collapsed"] = true;
+            closed.insert(n.id);
+        }
+    for (auto &n : d.nodes) {
+        for (QString up = n.parent; !up.isEmpty();) {
+            if (closed.contains(up)) {
+                n.props["hidden"] = true;
+                break;
+            }
+            const Node *parent = d.node(up);
+            up = parent ? parent->parent : QString();
+        }
+    }
+    for (auto &n : d.nodes) {
+        const TypeInfo *info = Types::info(n.type);
+        if (n.hidden() || !info || Types::isContainer(n.type))
+            continue;
+        if (n.type == "bpmn:textAnnotation") {
+            const double w = std::max(n.rect.width(), 220.0);
+            n.rect.setSize(QSizeF(w, annotationHeight(n.name, w)));
+        } else if (n.rect.width() <= 0 || n.rect.height() <= 0 || closed.contains(n.id)) {
+            n.rect.setSize(QSizeF(info->w, info->h));
+        }
+    }
+
+    QHash<QString, QPointF> before;
+    for (const auto &n : d.nodes)
+        if (Types::isSubProcess(n.type) && !n.props.value("collapsed").toBool())
+            before[n.id] = n.rect.topLeft();
+
+    // Pools in file order; whatever lives outside a pool forms one more.
+    QVector<int> pools;
+    for (int i = 0; i < d.nodes.size(); ++i)
+        if (d.nodes[i].type == "bpmn:participant" && !d.nodes[i].hidden())
+            pools << i;
+    auto poolOf = [&](const Node &n) {
+        const int root = d.nodeIndex(d.rootOf(n.id));
+        return root >= 0 && d.nodes[root].type == "bpmn:participant" ? root : -1;
+    };
+    QHash<QString, QString> alias;
+    for (const auto &n : d.nodes)
+        if (n.type == "bpmn:boundaryEvent" && d.node(n.props.value("attachedTo").toString()))
+            alias[n.id] = n.props.value("attachedTo").toString();
+
+    struct Pool {
+        int participant;
+        QVector<int> members, memberLane, leaves, depth, inner;
+        QVector<int> above, below;
+        QRectF rect;
+    };
+    QVector<Pool> list;
+    bool loose = pools.isEmpty();
+    for (const auto &n : d.nodes)
+        if (!n.hidden() && n.type != "bpmn:participant" && !Types::isArtifact(n.type) && poolOf(n) < 0)
+            loose = true;
+    for (int p : pools) list << Pool{p, {}, {}, {}, {}, {}, {}, {}, {}};
+    if (loose) list << Pool{-1, {}, {}, {}, {}, {}, {}, {}, {}};
+
+    for (auto &pool : list) {
+        // Leaf lanes top to bottom, with how deep each one is nested.
+        std::function<void(const QString &, int)> collect = [&](const QString &parentId, int depth) {
+            for (int i = 0; i < d.nodes.size(); ++i) {
+                const Node &lane = d.nodes[i];
+                if (lane.type != "bpmn:lane" || lane.hidden() || poolOf(lane) != pool.participant)
+                    continue;
+                const Node *parent = d.node(lane.parent);
+                const bool nested = parent && parent->type == "bpmn:lane";
+                if (parentId.isEmpty() ? nested : lane.parent != parentId)
+                    continue;
+                bool hasChildren = false;
+                for (const auto &c : d.nodes)
+                    hasChildren |= c.type == "bpmn:lane" && c.parent == lane.id && !c.hidden();
+                if (hasChildren) {
+                    pool.inner << i;
+                    collect(lane.id, depth + 1);
+                } else {
+                    pool.leaves << i;
+                    pool.depth << depth;
+                }
+            }
+        };
+        collect({}, 1);
+        for (int i = 0; i < d.nodes.size(); ++i) {
+            Node &n = d.nodes[i];
+            if (n.hidden() || Types::isContainer(n.type) || Types::isArtifact(n.type) || poolOf(n) != pool.participant
+                || alias.contains(n.id))
+                continue;
+            const Node *parent = d.node(n.parent);
+            if (parent && Types::isSubProcess(parent->type))
+                continue;
+            int lane = -1;
+            for (const Node *up = parent; up && lane < 0; up = d.node(up->parent))
+                lane = pool.leaves.indexOf(d.nodeIndex(up->id));
+            if (lane < 0 && !pool.leaves.isEmpty()) {
+                lane = 0;
+                n.parent = d.nodes[pool.leaves[0]].id;
+            }
+            pool.members << i;
+            pool.memberLane << std::max(0, lane);
+        }
+    }
+
+    // Annotations and data hang above or below the pool of what they
+    // describe, whichever side is nearer.
+    QHash<int, int> anchorOf;
+    QVector<int> orphans;
+    for (int i = 0; i < d.nodes.size(); ++i) {
+        const Node &n = d.nodes[i];
+        if (n.hidden() || !Types::isArtifact(n.type))
+            continue;
+        const Node *parent = d.node(n.parent);
+        if (parent && Types::isSubProcess(parent->type))
+            continue;
+        int anchor = -1;
+        for (const auto &e : d.edges) {
+            const QString other = e.source == n.id ? e.target : e.target == n.id ? e.source : QString();
+            const int k = d.nodeIndex(alias.value(other, other));
+            if (k >= 0 && !d.nodes[k].hidden() && !Types::isArtifact(d.nodes[k].type)) {
+                anchor = k;
+                break;
+            }
+        }
+        bool found = false;
+        for (auto &pool : list) {
+            const int m = anchor < 0 ? -1 : pool.members.indexOf(anchor);
+            if (m < 0) continue;
+            const bool top = pool.leaves.isEmpty() || pool.memberLane[m] < (pool.leaves.size() + 1) / 2;
+            (top ? pool.above : pool.below) << i;
+            anchorOf[i] = anchor;
+            found = true;
+            break;
+        }
+        if (!found) orphans << i;
+    }
+
+    QSet<QString> routed;
+    double y = 0, right = 0;
+    auto band = [&](const QVector<int> &items) {
+        double h = 0;
+        for (int i : items) h = std::max(h, d.nodes[i].rect.height());
+        return items.isEmpty() ? 0.0 : h + 40;
+    };
+    auto placeBand = [&](QVector<int> items, double edgeY, bool above) {
+        std::sort(items.begin(), items.end(), [&](int a, int b) {
+            return d.nodes[anchorOf[a]].rect.center().x() < d.nodes[anchorOf[b]].rect.center().x();
+        });
+        double minX = -1e9;
+        for (int i : items) {
+            Node &n = d.nodes[i];
+            const double x = std::max(minX, d.nodes[anchorOf[i]].rect.center().x() + 20);
+            n.rect.moveTo(x, above ? edgeY - 20 - n.rect.height() : edgeY + 20);
+            minX = n.rect.right() + 20;
+            right = std::max(right, n.rect.right());
+        }
+    };
+    for (auto &pool : list) {
+        y += band(pool.above);
+        pool.rect = layoutPool(d, pool.participant, pool.members, pool.memberLane, pool.leaves, pool.depth, pool.inner,
+                               alias, QPointF(0, y), routed);
+        if (pool.members.isEmpty() && pool.leaves.isEmpty() && pool.participant >= 0) {
+            // A black-box pool: a slim band.
+            pool.rect.setHeight(60);
+            d.nodes[pool.participant].rect = pool.rect;
+        }
+        placeBand(pool.above, pool.rect.top(), true);
+        placeBand(pool.below, pool.rect.bottom(), false);
+        right = std::max(right, pool.rect.right());
+        y = pool.rect.bottom() + band(pool.below) + kPoolGap;
+    }
+    double ox = 0;
+    for (int i : orphans) {
+        d.nodes[i].rect.moveTo(ox, y);
+        ox += d.nodes[i].rect.width() + 30;
+    }
+
+    // Every pool and lane ends at the same right edge.
+    double poolRight = 0;
+    for (const auto &pool : list)
+        if (pool.participant >= 0 || !pool.leaves.isEmpty())
+            poolRight = std::max(poolRight, pool.rect.right());
+    for (const auto &pool : list) {
+        if (pool.participant >= 0) d.nodes[pool.participant].rect.setRight(poolRight);
+        for (int i : pool.leaves) d.nodes[i].rect.setRight(poolRight);
+        for (int i : pool.inner) d.nodes[i].rect.setRight(poolRight);
+    }
+
+    QHash<QString, int> attached;
+    for (auto &n : d.nodes) {
+        if (!alias.contains(n.id) || n.hidden())
+            continue;
+        const Node *host = d.node(alias.value(n.id));
+        const int k = attached[host->id]++;
+        n.rect.moveCenter(QPointF(host->rect.left() + 30 + k * 44, host->rect.bottom()));
+    }
+    for (auto it = before.begin(); it != before.end(); ++it) {
+        const Node *host = d.node(it.key());
+        const QPointF delta = host->rect.topLeft() - it.value();
+        for (const QString &id : d.descendants(it.key()))
+            if (Node *child = d.node(id); child && !alias.contains(id))
+                child->rect.translate(delta);
+    }
+    // The layered flows are drawn; everything else finds its way around
+    // the shapes, and then all of them are moved apart.
+    QVector<int> layered, rest;
+    for (int i = 0; i < d.edges.size(); ++i)
+        (routed.contains(d.edges[i].id) ? layered : rest) << i;
+    Router::route(d, rest, false);
+    Router::separate(d, layered + rest);
+}
+
+}

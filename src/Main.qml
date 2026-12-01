@@ -1,0 +1,691 @@
+import QtQuick
+import QtQml.Models
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+import Swimlane
+
+ApplicationWindow {
+    id: win
+    width: 1440
+    height: 900
+    minimumWidth: 860
+    minimumHeight: 560
+    visible: true
+    title: (doc.dirty ? "● " : "") + doc.title + (project.open ? " · " + project.name : "") + " – Swimlane"
+    color: ui.window
+
+    Material.theme: ui.light ? Material.Light : Material.Dark
+    Material.accent: theme.accent
+    Material.roundedScale: theme.radius
+
+    property bool helpVisible: false
+    property bool paletteVisible: true
+    property int leftTab: 1
+    property string pendingPath: ""
+    property bool sideVisible: true
+    property int sideTab: 0
+    property bool exportDark: false
+    property string pendingAction: ""
+    property bool closing: false
+    property string editingId: ""
+    property int scatter: 0
+    property string dragType: ""
+
+    function guard(action) {
+        if (doc.dirty) {
+            pendingAction = action
+            discardDialog.open()
+        } else {
+            run(action)
+        }
+    }
+    function run(action) {
+        if (action === "quit") { closing = true; Qt.quit() }
+        else if (action === "open") files.pickOpen(qsTr("Open diagram"))
+        else if (action === "new") doc.newDiagram()
+        else if (action === "openFile") doc.open(pendingPath)
+    }
+    // The save dialog asks for the name and the place; the result becomes
+    // the project's folder.
+    function newProject() { files.pickSave(qsTr("New project: name and place"), qsTr("New project"), project.defaultParent(), "project") }
+    function showLeft(tab) {
+        if (paletteVisible && leftTab === tab) paletteVisible = false
+        else { paletteVisible = true; leftTab = tab }
+    }
+    function openDropped(urls) {
+        // A folder is a project, a diagram opens, and anything else joins
+        // the open project.
+        if (urls.length === 0) return
+        if (project.isFolder(urls[0])) { project.openUrl(urls[0]); paletteVisible = true; leftTab = 0 }
+        else if (/\.(bpmn2?|swim|xml)$/i.test(urls[0].toString()) || !project.open) doc.openUrl(urls[0])
+        else project.addUrls(urls)
+    }
+    // A diagram that has no file yet is saved into the project.
+    function saveFolder() { return doc.filePath === "" && project.open ? project.path : doc.folder() }
+    function saveAs() {
+        files.pickSave(qsTr("Save diagram"), doc.suggestedName(doc.needsNativeFormat() ? "swim" : "bpmn"), saveFolder(), "save")
+    }
+    function save() {
+        // BPMN files cannot hold EPC or flowchart shapes, so those diagrams
+        // ask for a .swim file instead of failing.
+        const bpmnFile = !doc.filePath.endsWith(".swim")
+        if (doc.filePath === "" || (bpmnFile && doc.needsNativeFormat())) saveAs()
+        else doc.save()
+    }
+    function exportAs(suffix) {
+        files.pickSave(qsTr("Export diagram"), doc.suggestedName(suffix), saveFolder(), "export")
+    }
+    function insert(type) {
+        const p = canvas.insertPoint()
+        const id = doc.addNode(type, p.x, p.y)
+        if (id !== "") canvas.forceActiveFocus()
+    }
+    function insertFromPalette(type) {
+        // The pointer is over the palette, so the shape goes to the middle
+        // of the view; a small step keeps several from stacking up.
+        const p = canvas.insertPoint()
+        const step = (scatter++ % 6) * 20
+        doc.addNode(type, p.x + step, p.y + step)
+    }
+    function startEdit(id) {
+        const r = canvas.itemRect(id)
+        if (r.width <= 0) return
+        editingId = id
+        const container = doc.selected.container === true
+        const w = Math.max(150, Math.min(r.width, 280)), h = Math.max(48, Math.min(r.height, 130))
+        editor.width = w
+        editor.height = h
+        editor.x = Math.max(4, Math.min(canvasArea.width - w - 4, container ? r.x + 36 : r.x + r.width / 2 - w / 2))
+        editor.y = Math.max(4, Math.min(canvasArea.height - h - 4, r.y + r.height / 2 - h / 2))
+        editorText.text = doc.nameOf(id)
+        editor.visible = true
+        editorText.forceActiveFocus()
+        editorText.selectAll()
+    }
+    function finishEdit(commit) {
+        if (editingId === "") return
+        const id = editingId
+        editingId = ""
+        editor.visible = false
+        if (commit) doc.rename(id, editorText.text.trim())
+        canvas.forceActiveFocus()
+    }
+    function showChat() {
+        sideVisible = true
+        sideTab = 1
+        chat.focusInput()
+    }
+
+    onClosing: (close) => {
+        if (doc.dirty && !closing) {
+            close.accepted = false
+            guard("quit")
+        }
+    }
+
+    Connections {
+        target: files
+        function onOpenPicked(path) { doc.open(path) }
+        function onSavePicked(path, purpose) {
+            if (purpose === "export") doc.exportTo(path, win.exportDark)
+            else if (purpose === "project") project.create(path)
+            else if (doc.saveAs(path) && win.pendingAction !== "") { const a = win.pendingAction; win.pendingAction = ""; win.run(a) }
+        }
+        function onFolderPicked(path) { if (project.openFolder(path)) { win.paletteVisible = true; win.leftTab = 0 } }
+        function onFilesPicked(paths) { project.addFiles(paths) }
+        function onFailed(message) { doc.say(message) }
+    }
+    Connections {
+        target: project
+        function onChanged() { if (project.open) { win.paletteVisible = true; win.leftTab = 0 } }
+    }
+    Connections {
+        target: doc
+        function onMessageChanged() { toast.show(doc.message) }
+    }
+
+    Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
+    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: win.guard("quit") }
+    Shortcut { sequence: "Space"; context: Qt.ApplicationShortcut; onActivated: canvas.fit() }
+    Shortcut { sequences: [StandardKey.Open]; context: Qt.ApplicationShortcut; onActivated: win.guard("open") }
+    Shortcut { sequence: "Ctrl+Shift+O"; context: Qt.ApplicationShortcut; onActivated: files.pickFolder(qsTr("Open project folder")) }
+    Shortcut { sequence: "Ctrl+Shift+N"; context: Qt.ApplicationShortcut; onActivated: win.newProject() }
+    Shortcut { sequence: "F"; context: Qt.ApplicationShortcut; onActivated: win.showLeft(0) }
+    Shortcut { sequences: [StandardKey.Save]; context: Qt.ApplicationShortcut; onActivated: win.save() }
+    Shortcut { sequence: "Ctrl+Shift+S"; context: Qt.ApplicationShortcut; onActivated: win.saveAs() }
+    Shortcut { sequences: [StandardKey.New]; context: Qt.ApplicationShortcut; onActivated: win.guard("new") }
+    Shortcut { sequence: "Ctrl+E"; context: Qt.ApplicationShortcut; onActivated: win.exportAs("svg") }
+    Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; onActivated: doc.undo() }
+    Shortcut { sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; context: Qt.ApplicationShortcut; onActivated: doc.redo() }
+    Shortcut { sequence: "Ctrl+L"; context: Qt.ApplicationShortcut; onActivated: doc.autoLayout() }
+    Shortcut { sequence: "Ctrl+R"; context: Qt.ApplicationShortcut; onActivated: doc.rerouteFlows() }
+    Shortcut { sequence: "Ctrl+A"; context: Qt.ApplicationShortcut; onActivated: doc.selectAll() }
+    Shortcut { sequence: "Ctrl+C"; context: Qt.ApplicationShortcut; enabled: canvas.activeFocus; onActivated: doc.copy() }
+    Shortcut {
+        sequence: "Ctrl+V"; context: Qt.ApplicationShortcut; enabled: canvas.activeFocus
+        onActivated: { const p = canvas.insertPoint(); doc.paste(p.x, p.y) }
+    }
+    Shortcut { sequences: ["Delete", "Backspace"]; context: Qt.ApplicationShortcut; enabled: canvas.activeFocus; onActivated: doc.deleteSelection() }
+    Shortcut { sequences: ["+", "="]; context: Qt.ApplicationShortcut; onActivated: canvas.zoomBy(1.25) }
+    Shortcut { sequence: "-"; context: Qt.ApplicationShortcut; onActivated: canvas.zoomBy(0.8) }
+    Shortcut { sequence: "1"; context: Qt.ApplicationShortcut; onActivated: canvas.resetZoom() }
+    Shortcut { sequence: "F2"; context: Qt.ApplicationShortcut; onActivated: if (doc.selection.length === 1) win.startEdit(doc.selection[0]) }
+    Shortcut { sequence: "C"; context: Qt.ApplicationShortcut; onActivated: canvas.startConnect() }
+    Shortcut { sequence: "T"; context: Qt.ApplicationShortcut; onActivated: win.insert("bpmn:task") }
+    Shortcut { sequence: "G"; context: Qt.ApplicationShortcut; onActivated: win.insert("bpmn:exclusiveGateway") }
+    Shortcut { sequence: "E"; context: Qt.ApplicationShortcut; onActivated: win.insert("bpmn:endEvent") }
+    Shortcut { sequence: "L"; context: Qt.ApplicationShortcut; onActivated: ui.light = !ui.light }
+    Shortcut { sequence: "P"; context: Qt.ApplicationShortcut; onActivated: win.showLeft(1) }
+    Shortcut {
+        sequence: "I"; context: Qt.ApplicationShortcut
+        onActivated: { if (win.sideVisible && win.sideTab === 0) win.sideVisible = false; else { win.sideVisible = true; win.sideTab = 0 } }
+    }
+    Shortcut { sequence: "Ctrl+K"; context: Qt.ApplicationShortcut; onActivated: win.showChat() }
+    Shortcut {
+        sequence: "Escape"; context: Qt.ApplicationShortcut
+        onActivated: {
+            if (win.helpVisible) win.helpVisible = false
+            else if (win.editingId !== "") win.finishEdit(false)
+            else { canvas.cancel(); canvas.forceActiveFocus() }
+        }
+    }
+
+    // Right-to-left languages mirror the window; the Translator sets the
+    // application's layout direction.
+    Item {
+        anchors.fill: parent
+        LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
+        LayoutMirroring.childrenInherit: true
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 0
+
+            Rectangle {
+                Layout.fillWidth: true
+                height: 46
+                color: ui.panel
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 10
+                    spacing: 2
+                    Rectangle { width: 10; height: 10; radius: 5; color: theme.accent }
+                    Text {
+                        // The window title carries the name too, so a narrow
+                        // window gives the room to the buttons.
+                        visible: win.width >= 1200
+                        Layout.leftMargin: 8
+                        Layout.maximumWidth: 380
+                        text: doc.title
+                        color: ui.text
+                        font.pixelSize: 14
+                        font.bold: true
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        Layout.leftMargin: 6
+                        Layout.rightMargin: 10
+                        text: doc.dirty ? qsTr("unsaved") : ""
+                        color: ui.muted
+                        font.pixelSize: 12
+                    }
+                    BarButton { text: qsTr("Open"); tip: "Ctrl+O"; onClicked: win.guard("open") }
+                    BarButton { text: qsTr("Save"); tip: "Ctrl+S"; enabled: !doc.empty; onClicked: win.save() }
+                    BarButton {
+                        text: qsTr("Export")
+                        tip: "Ctrl+E"
+                        enabled: !doc.empty
+                        onClicked: exportMenu.popup(this, 0, height)
+                        Menu {
+                            id: exportMenu
+                            Material.roundedScale: theme.radius
+                            MenuItem { text: qsTr("SVG, for the web and documents"); onTriggered: win.exportAs("svg") }
+                            MenuItem { text: qsTr("PDF, for printing"); onTriggered: win.exportAs("pdf") }
+                            MenuItem { text: qsTr("PNG image"); onTriggered: win.exportAs("png") }
+                            MenuSeparator {}
+                            MenuItem { text: qsTr("Dark background"); checkable: true; checked: win.exportDark; onToggled: win.exportDark = checked }
+                        }
+                    }
+                    Rectangle { width: 1; height: 20; color: ui.border; Layout.leftMargin: 6; Layout.rightMargin: 6 }
+                    BarButton { text: qsTr("Undo"); tip: "Ctrl+Z"; enabled: doc.canUndo; onClicked: doc.undo() }
+                    BarButton { text: qsTr("Redo"); tip: "Ctrl+Shift+Z"; enabled: doc.canRedo; onClicked: doc.redo() }
+                    BarButton {
+                        text: qsTr("Versions")
+                        tip: qsTr("Earlier saved states of this file")
+                        enabled: doc.filePath !== ""
+                        onClicked: versionMenu.popup(this, 0, height)
+                        Menu {
+                            id: versionMenu
+                            Material.roundedScale: theme.radius
+                            MenuItem {
+                                enabled: false
+                                text: doc.versions.length === 0 ? qsTr("None yet. Every save keeps one.") : qsTr("Bring back a saved state")
+                            }
+                            Instantiator {
+                                model: doc.versions.slice(0, 20)
+                                delegate: MenuItem {
+                                    required property var modelData
+                                    text: modelData.when
+                                    onTriggered: doc.restoreVersion(modelData.id)
+                                }
+                                onObjectAdded: (index, object) => versionMenu.insertItem(index + 1, object)
+                                onObjectRemoved: (index, object) => versionMenu.removeItem(object)
+                            }
+                        }
+                    }
+                    Rectangle { width: 1; height: 20; color: ui.border; Layout.leftMargin: 6; Layout.rightMargin: 6 }
+                    BarButton { text: qsTr("Auto layout"); tip: qsTr("Tidy up: arrange all shapes and flows automatically (Ctrl+L)"); enabled: !doc.empty; onClicked: doc.autoLayout() }
+                    Item { Layout.fillWidth: true }
+                    BarButton { visible: win.width >= 1100; text: "−"; tip: qsTr("Zoom out"); onClicked: canvas.zoomBy(0.8) }
+                    BarButton {
+                        implicitWidth: 58
+                        text: Math.round(canvas.zoom * 100).toLocaleString(Qt.locale(), 'f', 0) + " %"
+                        tip: qsTr("Fit into view (Space)")
+                        onClicked: canvas.fit()
+                    }
+                    BarButton { visible: win.width >= 1100; text: "+"; tip: qsTr("Zoom in"); onClicked: canvas.zoomBy(1.25) }
+                    Rectangle { width: 1; height: 20; color: ui.border; Layout.leftMargin: 6; Layout.rightMargin: 6 }
+                    BarButton { text: ui.light ? qsTr("Dark") : qsTr("Light"); tip: qsTr("Switch between light and dark mode (L)"); onClicked: ui.light = !ui.light }
+                    BarButton { text: qsTr("Project"); tip: qsTr("Project files (F), shapes (P)"); active: win.paletteVisible && win.leftTab === 0; onClicked: win.showLeft(0) }
+                    BarButton {
+                        text: qsTr("Assistant"); tip: qsTr("Assistant (Ctrl+K), properties (I)"); active: win.sideVisible && win.sideTab === 1
+                        onClicked: { if (active) win.sideVisible = false; else win.showChat() }
+                    }
+                    BarButton { text: "?"; tip: qsTr("Shortcuts"); onClicked: win.helpVisible = true }
+                }
+                Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: ui.border }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 0
+
+                Rectangle {
+                    visible: win.paletteVisible
+                    Layout.preferredWidth: win.leftTab === 0 ? 256 : 184
+                    Layout.fillHeight: true
+                    color: ui.panel
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 0
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.margins: 8
+                            spacing: 4
+                            BarButton { Layout.fillWidth: true; text: qsTr("Project"); active: win.leftTab === 0; onClicked: win.leftTab = 0 }
+                            BarButton { Layout.fillWidth: true; text: qsTr("Shapes"); active: win.leftTab === 1; onClicked: win.leftTab = 1 }
+                        }
+                        Rectangle { Layout.fillWidth: true; height: 1; color: ui.border }
+                        StackLayout {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            currentIndex: win.leftTab
+                            ProjectPanel {
+                                onOpenDiagram: (path) => { win.pendingPath = path; win.guard("openFile") }
+                                onPickProject: files.pickFolder(qsTr("Open project folder"))
+                                onNewProject: win.newProject()
+                                onPickFiles: files.pickFiles(qsTr("Add files to the project"))
+                                onNewDiagram: win.guard("new")
+                            }
+                            PalettePanel {
+                                id: palette
+                                onPicked: (type) => win.insertFromPalette(type)
+                                onDragMoved: (type, x, y) => { win.dragType = type; ghost.x = x - ghost.width / 2; ghost.y = y - ghost.height / 2 }
+                                onDropped: (type, x, y) => {
+                                    win.dragType = ""
+                                    if (type === "") return
+                                    const p = canvasArea.mapFromItem(null, x, y)
+                                    if (p.x < 0 || p.y < 0 || p.x > canvasArea.width || p.y > canvasArea.height) return
+                                    const s = canvas.toScene(p.x, p.y)
+                                    doc.addNode(type, s.x, s.y)
+                                    canvas.forceActiveFocus()
+                                }
+                            }
+                        }
+                    }
+                }
+                Rectangle { visible: win.paletteVisible; width: 1; Layout.fillHeight: true; color: ui.border }
+
+                Item {
+                    id: canvasArea
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+
+                    DiagramCanvas {
+                        id: canvas
+                        anchors.fill: parent
+                        document: doc
+                        dark: !ui.light
+                        accent: theme.accent
+                        focus: true
+                        onEditRequested: (id) => win.startEdit(id)
+                        onViewChanged: win.finishEdit(true)
+                    }
+                    PinchHandler {
+                        target: null
+                        onScaleChanged: (delta) => canvas.zoomAt(delta, centroid.position.x, centroid.position.y)
+                    }
+                    DropArea {
+                        anchors.fill: parent
+                        keys: ["text/uri-list"]
+                        onDropped: (drop) => win.openDropped(drop.urls)
+                    }
+
+                    // Shown until there is something to look at: the ways to
+                    // begin, with starting a project first.
+                    Column {
+                        id: start
+                        anchors.centerIn: parent
+                        visible: doc.empty
+                        width: Math.min(canvasArea.width - 60, 560)
+                        spacing: 14
+
+                        component StartButton: Rectangle {
+                            id: sb
+                            property string text: ""
+                            property string hint: ""
+                            property bool primary: false
+                            signal clicked()
+                            width: Math.max(172, sbText.implicitWidth + 36)
+                            height: 54
+                            radius: Math.min(6, theme.radius + 2)
+                            color: primary ? (sbArea.pressed ? Qt.darker(theme.accent, 1.15) : theme.accent)
+                                           : sbArea.pressed ? ui.pressed : sbArea.containsMouse ? ui.hover : ui.cell
+                            border.color: primary ? theme.accent : ui.border
+                            Column {
+                                anchors.centerIn: parent
+                                spacing: 2
+                                Text {
+                                    id: sbText
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: sb.text
+                                    color: sb.primary ? theme.accentForeground : ui.text
+                                    font.pixelSize: 14
+                                    font.bold: true
+                                }
+                                Text {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: sb.hint
+                                    color: sb.primary ? theme.accentForeground : ui.muted
+                                    opacity: sb.primary ? 0.7 : 1
+                                    font.pixelSize: 11
+                                }
+                            }
+                            MouseArea { id: sbArea; anchors.fill: parent; hoverEnabled: true; onClicked: sb.clicked() }
+                        }
+
+                        Text {
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            text: project.open ? qsTr("Pick a diagram, or start drawing") : qsTr("Start a project, or open a diagram")
+                            color: ui.text
+                            font.pixelSize: 22
+                            font.bold: true
+                            wrapMode: Text.Wrap
+                        }
+                        Text {
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            text: project.open
+                                  ? qsTr("The project \"%1\" is open: its files are on the left. Pick shapes to draw a new diagram, or describe the process to the assistant and let it draw.").arg(project.name)
+                                  : qsTr("A project is a folder for your diagrams, notes, and images, which the assistant can read. You can also drop a .bpmn file or a folder here, pick shapes on the left, or describe the process to the assistant and let it draw.")
+                            color: ui.muted
+                            font.pixelSize: 14
+                            wrapMode: Text.Wrap
+                        }
+                        Grid {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            // Side by side where there is room, stacked otherwise.
+                            columns: start.width >= 540 ? 3 : 1
+                            spacing: 10
+                            topPadding: 6
+                            StartButton { text: qsTr("New project…"); hint: "Ctrl+Shift+N"; primary: !project.open; onClicked: win.newProject() }
+                            StartButton { text: qsTr("Open project…"); hint: "Ctrl+Shift+O"; onClicked: files.pickFolder(qsTr("Open project folder")) }
+                            StartButton { text: qsTr("Open diagram…"); hint: "Ctrl+O"; onClicked: win.guard("open") }
+                        }
+                        Column {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            visible: !project.open && project.recent.length > 0
+                            spacing: 2
+                            topPadding: 8
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: qsTr("Recent projects")
+                                color: ui.muted
+                                font.pixelSize: 11
+                                font.capitalization: Font.AllUppercase
+                                font.letterSpacing: 0.6
+                                bottomPadding: 4
+                            }
+                            Repeater {
+                                model: project.recent.slice(0, 4)
+                                BarButton {
+                                    required property var modelData
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: modelData.name + "  ·  " + modelData.folder
+                                    onClicked: project.openFolder(modelData.path)
+                                }
+                            }
+                        }
+                        BarButton {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: qsTr("Ask the assistant")
+                            tip: "Ctrl+K"
+                            onClicked: win.showChat()
+                        }
+                    }
+
+                    // Quick actions beside the selected element.
+                    Rectangle {
+                        id: pad
+                        readonly property rect r: canvas.selectionRect
+                        readonly property var sel: doc.selected
+                        visible: r.width > 0 && sel.kind === "node" && win.editingId === "" && !canvas.connecting
+                        width: padGrid.width + 8
+                        height: padGrid.height + 8
+                        // Below the element, where a lane usually has room; the
+                        // flow continues to the right and must stay visible.
+                        x: Math.max(4, Math.min(canvasArea.width - width - 4, r.x + r.width / 2 - width / 2))
+                        y: r.y + r.height + 12 + height > canvasArea.height ? r.y - height - 12 : r.y + r.height + 12
+                        radius: Math.min(6, theme.radius + 2)
+                        color: ui.cell
+                        border.color: ui.pressed
+                        Grid {
+                            id: padGrid
+                            x: 4
+                            y: 4
+                            columns: 6
+                            spacing: 2
+                            component PadButton: Rectangle {
+                                id: pb
+                                property string shape: ""
+                                property string glyph: ""
+                                property string tip: ""
+                                signal clicked()
+                                width: 30
+                                height: 30
+                                radius: Math.min(4, theme.radius)
+                                color: pbArea.pressed ? ui.pressed : pbArea.containsMouse ? ui.border : "transparent"
+                                ShapeIcon { anchors.fill: parent; anchors.margins: 5; visible: pb.shape !== ""; type: pb.shape; accent: theme.accent; dark: !ui.light }
+                                Text { anchors.centerIn: parent; visible: pb.glyph !== ""; text: pb.glyph; color: ui.text; font.pixelSize: 16 }
+                                MouseArea { id: pbArea; anchors.fill: parent; hoverEnabled: true; onClicked: pb.clicked() }
+                                ToolTip.visible: pbArea.containsMouse
+                                ToolTip.delay: 400
+                                ToolTip.text: pb.tip
+                            }
+                            PadButton {
+                                visible: !pad.sel.container
+                                shape: "bpmn:task"; tip: qsTr("Continue with a task")
+                                onClicked: { const id = doc.appendNode(pad.sel.id, String(pad.sel.type).startsWith("epc:") ? "epc:function" : String(pad.sel.type).startsWith("flow:") ? "flow:process" : "bpmn:task"); if (id !== "") win.startEdit(id) }
+                            }
+                            PadButton {
+                                visible: !pad.sel.container
+                                shape: "bpmn:exclusiveGateway"; tip: qsTr("Continue with a decision")
+                                onClicked: doc.appendNode(pad.sel.id, String(pad.sel.type).startsWith("epc:") ? "epc:xor" : String(pad.sel.type).startsWith("flow:") ? "flow:decision" : "bpmn:exclusiveGateway")
+                            }
+                            PadButton {
+                                visible: !pad.sel.container
+                                shape: "bpmn:endEvent"; tip: qsTr("End here")
+                                onClicked: doc.appendNode(pad.sel.id, String(pad.sel.type).startsWith("flow:") ? "flow:terminator" : String(pad.sel.type).startsWith("epc:") ? "epc:event" : "bpmn:endEvent")
+                            }
+                            PadButton {
+                                visible: !pad.sel.container
+                                shape: "bpmn:textAnnotation"; tip: qsTr("Add a note")
+                                onClicked: { const id = doc.appendNode(pad.sel.id, "bpmn:textAnnotation"); if (id !== "") win.startEdit(id) }
+                            }
+                            PadButton { glyph: "→"; tip: qsTr("Connect to another element (C)"); onClicked: canvas.startConnect() }
+                            PadButton { glyph: "✕"; tip: qsTr("Delete (Del)"); onClicked: doc.deleteSelection() }
+                        }
+                    }
+
+                    // Renaming happens in place, on top of the element.
+                    Rectangle {
+                        id: editor
+                        visible: false
+                        radius: Math.min(6, theme.radius + 2)
+                        color: ui.field
+                        border.color: theme.accent
+                        border.width: 1.5
+                        ScrollView {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            TextArea {
+                                id: editorText
+                                wrapMode: TextEdit.Wrap
+                                horizontalAlignment: TextEdit.AlignHCenter
+                                font.pixelSize: 13
+                                color: ui.text
+                                background: null
+                                Keys.onPressed: (event) => {
+                                    if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
+                                        win.finishEdit(true)
+                                        event.accepted = true
+                                    }
+                                }
+                                onActiveFocusChanged: if (!activeFocus) win.finishEdit(true)
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        y: 14
+                        visible: canvas.connecting
+                        width: connectHint.implicitWidth + 28
+                        height: 34
+                        radius: Math.min(6, theme.radius + 2)
+                        color: ui.cell
+                        border.color: theme.accent
+                        Text { id: connectHint; anchors.centerIn: parent; text: qsTr("Click the element to connect to. Esc cancels."); color: ui.text; font.pixelSize: 13 }
+                    }
+
+                    Rectangle {
+                        id: toast
+                        function show(message) { toastText.text = message; opacity = 1; toastTimer.restart() }
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 22
+                        width: Math.min(parent.width - 60, toastText.implicitWidth + 32)
+                        height: toastText.height + 20
+                        radius: Math.min(6, theme.radius + 2)
+                        color: ui.field
+                        border.color: ui.pressed
+                        opacity: 0
+                        visible: opacity > 0
+                        Behavior on opacity { NumberAnimation { duration: 160 } }
+                        Text { id: toastText; anchors.centerIn: parent; width: Math.min(implicitWidth, toast.parent.width - 92); color: ui.text; font.pixelSize: 13; wrapMode: Text.Wrap }
+                        Timer { id: toastTimer; interval: 4500; onTriggered: toast.opacity = 0 }
+                    }
+                }
+
+                Rectangle { visible: win.sideVisible; width: 1; Layout.fillHeight: true; color: ui.border }
+                Rectangle {
+                    visible: win.sideVisible
+                    Layout.preferredWidth: 348
+                    Layout.fillHeight: true
+                    color: ui.panel
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 0
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.margins: 8
+                            spacing: 4
+                            BarButton { Layout.fillWidth: true; text: qsTr("Properties"); active: win.sideTab === 0; onClicked: win.sideTab = 0 }
+                            BarButton { Layout.fillWidth: true; text: qsTr("Assistant"); active: win.sideTab === 1; onClicked: win.showChat() }
+                        }
+                        Rectangle { Layout.fillWidth: true; height: 1; color: ui.border }
+                        StackLayout {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            currentIndex: win.sideTab
+                            InspectorPanel { onReveal: (id) => canvas.reveal(id) }
+                            ChatPanel { id: chat }
+                        }
+                    }
+                }
+            }
+        }
+
+        // The shape that follows the pointer while it is dragged out of the palette.
+        ShapeIcon {
+            id: ghost
+            visible: win.dragType !== ""
+            width: 64
+            height: 52
+            opacity: 0.85
+            type: win.dragType
+            accent: theme.accent; dark: !ui.light
+        }
+
+        HelpOverlay {
+            anchors.fill: parent
+            visible: win.helpVisible
+            onDismissed: win.helpVisible = false
+        }
+    }
+
+    Dialog {
+        id: discardDialog
+        anchors.centerIn: parent
+        modal: true
+        width: 420
+        title: qsTr("Unsaved changes")
+        Material.roundedScale: theme.radius
+        Text {
+            width: discardDialog.availableWidth
+            text: qsTr("\"%1\" has changes that are not saved yet.").arg(doc.title)
+            color: ui.soft
+            font.pixelSize: 14
+            wrapMode: Text.Wrap
+        }
+        footer: DialogButtonBox {
+            Button { text: qsTr("Save"); highlighted: true; flat: true; DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
+            Button { text: qsTr("Discard"); flat: true; DialogButtonBox.buttonRole: DialogButtonBox.DestructiveRole }
+            Button { text: qsTr("Cancel"); flat: true; DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
+            onAccepted: {
+                discardDialog.close()
+                // With a known file the action follows at once; otherwise it
+                // waits for the save dialog.
+                if (doc.filePath !== "" && !(doc.needsNativeFormat() && !doc.filePath.endsWith(".swim"))) {
+                    const a = win.pendingAction
+                    win.pendingAction = ""
+                    if (doc.save()) win.run(a)
+                } else {
+                    win.saveAs()
+                }
+            }
+            onDiscarded: {
+                discardDialog.close()
+                const a = win.pendingAction
+                win.pendingAction = ""
+                win.run(a)
+            }
+            onRejected: { win.pendingAction = ""; discardDialog.close() }
+        }
+    }
+}

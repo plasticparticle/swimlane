@@ -1,0 +1,374 @@
+#include "project.h"
+
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QStringDecoder>
+
+#include "bpmnio.h"
+#include "history.h"
+#include "model.h"
+
+namespace {
+
+const int kMaxFiles = 2000;
+const int kMaxDepth = 8;
+// A single note may take this much of the assistant's context; longer ones
+// are cut and the assistant is told to read the rest itself.
+const int kMaxNote = 24000;
+
+// Folders that hold tooling rather than the project's own material.
+bool skipped(const QString &name) {
+    static const QStringList tooling{"node_modules", "__pycache__", "target", "dist", "build"};
+    return name.startsWith('.') || tooling.contains(name);
+}
+
+QString sizeText(qint64 bytes) {
+    if (bytes < 1024) return QString::number(bytes) + " B";
+    if (bytes < 1024 * 1024) return QString::number(qRound(bytes / 1024.0)) + " kB";
+    return QString::number(bytes / 1024.0 / 1024.0, 'f', 1) + " MB";
+}
+
+// Reads a file as text; empty when it is not text after all.
+QString readText(const QString &path, int limit, bool *cut) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const QByteArray data = file.read(limit * 4 + 4);
+    if (data.contains('\0'))
+        return {};
+    QStringDecoder decoder(QStringDecoder::Utf8);
+    QString text = decoder(data);
+    if (cut) *cut = text.size() > limit || !file.atEnd();
+    return text.left(limit);
+}
+
+}
+
+Project::Project(bool remember, QObject *parent) : QObject(parent), m_remember(remember) {
+    // Saving a file fires several notifications; wait until they settle.
+    m_rescan.setSingleShot(true);
+    m_rescan.setInterval(250);
+    connect(&m_rescan, &QTimer::timeout, this, &Project::refresh);
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_rescan.start(); });
+}
+
+QString Project::name() const { return m_path.isEmpty() ? QString() : QFileInfo(m_path).fileName(); }
+
+QVariantList Project::recent() const {
+    QVariantList out;
+    if (!m_remember)
+        return out;
+    for (const QString &path : QSettings().value("project/recent").toStringList())
+        if (QFileInfo(path).isDir())
+            out << QVariantMap{{"path", path}, {"name", QFileInfo(path).fileName()},
+                               {"folder", QFileInfo(path).absolutePath().replace(QDir::homePath(), "~")}};
+    return out;
+}
+
+QString Project::lastProject() const {
+    const QString last = m_remember ? QSettings().value("project/last").toString() : QString();
+    return QFileInfo(last).isDir() ? last : QString();
+}
+
+bool Project::openFolder(const QString &path) {
+    const QFileInfo info(path);
+    if (!info.isDir()) {
+        emit message(tr("%1 is not a folder.").arg(path));
+        return false;
+    }
+    m_path = info.absoluteFilePath();
+    History::setProject(m_path);
+    m_summaries.clear();
+    if (m_remember) {
+        QSettings settings;
+        QStringList recent = settings.value("project/recent").toStringList();
+        recent.removeAll(m_path);
+        recent.prepend(m_path);
+        settings.setValue("project/recent", recent.mid(0, 8));
+        settings.setValue("project/last", m_path);
+        emit recentChanged();
+    }
+    emit changed();
+    refresh();
+    return true;
+}
+
+bool Project::create(const QString &path) {
+    if (QFileInfo::exists(path) && !QFileInfo(path).isDir()) {
+        emit message(tr("%1 is not a folder.").arg(path));
+        return false;
+    }
+    if (!QDir().mkpath(path)) {
+        emit message(tr("Could not create the folder %1.").arg(path));
+        return false;
+    }
+    return openFolder(path);
+}
+
+QString Project::defaultParent() const {
+    const QString documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    return documents.isEmpty() ? QDir::homePath() : documents;
+}
+
+bool Project::openUrl(const QUrl &url) { return openFolder(url.isLocalFile() ? url.toLocalFile() : url.toString()); }
+
+bool Project::isFolder(const QUrl &url) const { return url.isLocalFile() && QFileInfo(url.toLocalFile()).isDir(); }
+
+void Project::close() {
+    if (m_path.isEmpty())
+        return;
+    m_path.clear();
+    History::setProject({});
+    if (m_remember)
+        QSettings().remove("project/last");
+    emit changed();
+    refresh();
+}
+
+void Project::forget(const QString &path) {
+    if (!m_remember)
+        return;
+    QSettings settings;
+    QStringList recent = settings.value("project/recent").toStringList();
+    recent.removeAll(path);
+    settings.setValue("project/recent", recent);
+    emit recentChanged();
+}
+
+QString Project::kindOf(const QString &path) {
+    static const QStringList diagrams{"bpmn", "bpmn2", "swim"};
+    static const QStringList images{"png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff"};
+    static const QStringList texts{"md", "markdown", "txt", "text", "csv", "tsv", "json", "yaml", "yml", "html", "htm",
+                                   "rst", "org", "adoc", "log", "ini", "toml", "tex"};
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (diagrams.contains(suffix)) return "diagram";
+    if (images.contains(suffix)) return "image";
+    if (texts.contains(suffix)) return "text";
+    if (suffix == "xml") {
+        // BPMN is often saved as plain .xml; the root element tells.
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly) && file.read(4000).contains("definitions"))
+            return "diagram";
+        return "text";
+    }
+    return "other";
+}
+
+void Project::scan(const QString &dir, int depth) {
+    m_dirs << dir;
+    const QDir folder(dir);
+    const QDir root(m_path);
+    const auto entries = folder.entryInfoList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot, QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
+    // Files first, so a folder's own files stand directly under its name.
+    for (const QFileInfo &info : entries) {
+        if (info.isDir() || skipped(info.fileName()))
+            continue;
+        if (m_count >= kMaxFiles) {
+            m_cut = true;
+            return;
+        }
+        const QString relative = root.relativeFilePath(info.absoluteFilePath());
+        const QString kind = kindOf(info.absoluteFilePath());
+        m_entries.append({relative, kind, info.size()});
+        m_files << QVariantMap{{"path", relative}, {"name", info.fileName()}, {"kind", kind}, {"depth", depth},
+                               {"size", sizeText(info.size())}, {"folder", false}};
+        ++m_count;
+    }
+    for (const QFileInfo &info : entries) {
+        if (!info.isDir() || info.isSymLink() || skipped(info.fileName()) || depth >= kMaxDepth)
+            continue;
+        m_files << QVariantMap{{"path", root.relativeFilePath(info.absoluteFilePath())}, {"name", info.fileName()},
+                               {"kind", "folder"}, {"depth", depth}, {"size", ""}, {"folder", true}};
+        scan(info.absoluteFilePath(), depth + 1);
+    }
+}
+
+void Project::refresh() {
+    m_files.clear();
+    m_entries.clear();
+    m_dirs.clear();
+    m_count = 0;
+    m_cut = false;
+    if (!m_path.isEmpty())
+        scan(m_path, 0);
+    watch();
+    emit filesChanged();
+}
+
+void Project::watch() {
+    if (!m_watcher.directories().isEmpty())
+        m_watcher.removePaths(m_watcher.directories());
+    if (!m_dirs.isEmpty())
+        m_watcher.addPaths(m_dirs.mid(0, 400));
+}
+
+QString Project::absolute(const QString &relative) const {
+    return m_path.isEmpty() ? QString() : QDir(m_path).absoluteFilePath(relative);
+}
+
+bool Project::contains(const QString &absolutePath) const {
+    return !m_path.isEmpty() && !absolutePath.isEmpty() && QFileInfo(absolutePath).absoluteFilePath().startsWith(m_path + "/");
+}
+
+QString Project::relative(const QString &absolutePath) const {
+    return contains(absolutePath) ? QDir(m_path).relativeFilePath(QFileInfo(absolutePath).absoluteFilePath()) : QString();
+}
+
+int Project::addFiles(const QStringList &paths) {
+    if (m_path.isEmpty())
+        return 0;
+    int added = 0;
+    for (const QString &path : paths) {
+        const QFileInfo source(path);
+        if (!source.isFile() || source.absolutePath() == m_path)
+            continue;
+        QString target = m_path + "/" + source.fileName();
+        for (int i = 2; QFileInfo::exists(target); ++i)
+            target = m_path + "/" + source.completeBaseName() + " " + QString::number(i)
+                     + (source.suffix().isEmpty() ? "" : "." + source.suffix());
+        if (QFile::copy(source.absoluteFilePath(), target))
+            ++added;
+        else
+            emit message(tr("Could not copy %1 into the project.").arg(source.fileName()));
+    }
+    if (added > 0) {
+        refresh();
+        emit message(tr("%n file(s) added to the project", "", added));
+    }
+    return added;
+}
+
+int Project::addUrls(const QList<QUrl> &urls) {
+    QStringList paths;
+    for (const QUrl &url : urls)
+        if (url.isLocalFile())
+            paths << url.toLocalFile();
+    return addFiles(paths);
+}
+
+QString Project::newNote(const QString &title) {
+    QString base = title.trimmed();
+    base.replace('/', '-');
+    if (m_path.isEmpty() || base.isEmpty())
+        return {};
+    if (base.endsWith(".md", Qt::CaseInsensitive))
+        base.chop(3);
+    QString name = base + ".md";
+    for (int i = 2; QFileInfo::exists(m_path + "/" + name); ++i)
+        name = base + " " + QString::number(i) + ".md";
+    QFile file(m_path + "/" + name);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+        emit message(tr("Could not create %1: %2").arg(name, file.errorString()));
+        return {};
+    }
+    file.write(("# " + base + "\n\n").toUtf8());
+    file.close();
+    refresh();
+    return name;
+}
+
+bool Project::trash(const QString &relative) {
+    const QString path = absolute(relative);
+    if (!contains(path) || !QFile::moveToTrash(path)) {
+        emit message(tr("Could not move %1 to the trash.").arg(relative));
+        return false;
+    }
+    refresh();
+    emit message(tr("Moved %1 to the trash").arg(relative));
+    return true;
+}
+
+bool Project::openExternally(const QString &relative) const {
+    const QString path = absolute(relative);
+    return contains(path) && QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+}
+
+bool Project::showFolder() const { return isOpen() && QDesktopServices::openUrl(QUrl::fromLocalFile(m_path)); }
+
+QString Project::diagramSummary(const Entry &entry) const {
+    const QString path = absolute(entry.relative);
+    const QDateTime stamp = QFileInfo(path).lastModified();
+    const auto cached = m_summaries.constFind(entry.relative);
+    if (cached != m_summaries.constEnd() && cached->first == stamp)
+        return cached->second;
+    QString summary;
+    QFile file(path);
+    if (file.open(QIODevice::ReadOnly)) {
+        const QByteArray data = file.readAll();
+        Diagram d;
+        bool ok = false;
+        // Only the structure is wanted here, so the diagram is read without
+        // arranging or routing it.
+        if (data.trimmed().startsWith('{')) {
+            const QJsonDocument doc = QJsonDocument::fromJson(data);
+            ok = doc.isObject() && doc.object().value("format") == "swimlane";
+            if (ok) d = Diagram::fromJson(doc.object());
+        } else {
+            ok = BpmnIO::load(data, d, nullptr);
+        }
+        if (ok)
+            summary = QString::fromUtf8(QJsonDocument(d.describe()).toJson(QJsonDocument::Compact));
+    }
+    m_summaries.insert(entry.relative, {stamp, summary});
+    return summary;
+}
+
+QString Project::context(const QString &openFile, int budget) const {
+    if (m_path.isEmpty())
+        return {};
+    const QString current = relative(openFile);
+    QString out = "The diagram belongs to the project \"" + name() + "\", a folder of material the user collected. "
+                  "Its files (paths relative to the project folder):\n";
+    for (const Entry &e : m_entries)
+        out += "- " + e.relative + " (" + e.kind + ", " + sizeText(e.size) + (e.relative == current ? ", the open diagram" : "") + ")\n";
+    if (m_cut)
+        out += "- … and more files, not listed\n";
+    if (m_entries.isEmpty())
+        out += "(no files yet)\n";
+
+    // Notes come first: they are what the user wrote down for this purpose.
+    QStringList leftOut;
+    for (const Entry &e : m_entries) {
+        if (e.kind != "text")
+            continue;
+        bool cut = false;
+        const QString text = readText(absolute(e.relative), kMaxNote, &cut);
+        if (text.trimmed().isEmpty())
+            continue;
+        const QString block = "\n=== " + e.relative + " ===\n" + text.trimmed() + (cut ? "\n[… cut here; the file continues]" : "") + "\n";
+        if (out.toUtf8().size() + block.toUtf8().size() > budget) {
+            leftOut << e.relative;
+            continue;
+        }
+        out += block;
+    }
+    for (const Entry &e : m_entries) {
+        if (e.kind != "diagram" || e.relative == current)
+            continue;
+        const QString summary = diagramSummary(e);
+        if (summary.isEmpty())
+            continue;
+        const QString block = "\n=== " + e.relative + " (diagram, as JSON) ===\n" + summary + "\n";
+        if (out.toUtf8().size() + block.toUtf8().size() > budget) {
+            leftOut << e.relative;
+            continue;
+        }
+        out += block;
+    }
+    if (!leftOut.isEmpty())
+        out += "\nNot included here for size: " + leftOut.join(", ") + ".\n";
+    return out;
+}
+
+QJsonObject Project::describe() const {
+    QJsonArray files;
+    for (const Entry &e : m_entries)
+        files.append(QJsonObject{{"path", e.relative}, {"kind", e.kind}, {"size", e.size}});
+    return QJsonObject{{"ok", true}, {"name", name()}, {"path", m_path}, {"files", files}};
+}

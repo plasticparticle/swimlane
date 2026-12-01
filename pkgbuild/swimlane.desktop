@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Swimlane
+Comment=View and model business process diagrams
+Comment[de]=Geschäftsprozess-Diagramme ansehen und modellieren
+GenericName=Process Modeler
+GenericName[de]=Prozessmodellierer
+Exec=swimlane %f
+Icon=swimlane
+Terminal=false
+Categories=Office;FlowChart;
+MimeType=application/bpmn+xml;application/x-swimlane+json;
+StartupWMClass=swimlane

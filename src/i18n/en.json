@@ -1,0 +1,18 @@
+{
+  "%n elements selected": {
+    "one": "%n element selected",
+    "other": "%n elements selected"
+  },
+  "%n change(s) applied · Ctrl+Z undoes them": {
+    "one": "%n change applied · Ctrl+Z undoes it",
+    "other": "%n changes applied · Ctrl+Z undoes them"
+  },
+  "%n flow(s) ran at a slant or under shapes and were drawn afresh. The file changes only when you save.": {
+    "one": "%n flow ran at a slant or under a shape and was drawn afresh. The file changes only when you save.",
+    "other": "%n flows ran at a slant or under shapes and were drawn afresh. The file changes only when you save."
+  },
+  "%n file(s) added to the project": {
+    "one": "%n file added to the project",
+    "other": "%n files added to the project"
+  }
+}

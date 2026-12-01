@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:acme="http://acme.test/ext" id="Defs" targetNamespace="http://acme.test">
+  <process id="P" name="Leave request" isExecutable="false">
+    <laneSet id="LS"><lane id="L1" name="Employee"><flowNodeRef>Start</flowNodeRef><flowNodeRef>Fill</flowNodeRef></lane>
+    <lane id="L2" name="Manager"><flowNodeRef>Decide</flowNodeRef><flowNodeRef>Ok</flowNodeRef><flowNodeRef>End</flowNodeRef></lane></laneSet>
+    <startEvent id="Start" name="Leave wanted"/>
+    <userTask id="Fill" name="Fill in the form" acme:form="leave-1"><extensionElements><acme:hint>keep me</acme:hint></extensionElements></userTask>
+    <exclusiveGateway id="Decide" name="Approved?" default="F4"/>
+    <task id="Ok" name="Book the leave"/>
+    <endEvent id="End" name="Done"><terminateEventDefinition/></endEvent>
+    <sequenceFlow id="F1" sourceRef="Start" targetRef="Fill"/>
+    <sequenceFlow id="F2" sourceRef="Fill" targetRef="Decide"/>
+    <sequenceFlow id="F3" name="Yes" sourceRef="Decide" targetRef="Ok"><conditionExpression>${ok}</conditionExpression></sequenceFlow>
+    <sequenceFlow id="F4" name="No" sourceRef="Decide" targetRef="Fill"/>
+    <sequenceFlow id="F5" sourceRef="Ok" targetRef="End"/>
+    <textAnnotation id="Note"><text>Only for full days</text></textAnnotation>
+    <association id="A1" sourceRef="Fill" targetRef="Note"/>
+  </process>
+  <bpmndi:BPMNDiagram xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" id="D"><bpmndi:BPMNPlane id="Pl" bpmnElement="P"/></bpmndi:BPMNDiagram>
+</definitions>

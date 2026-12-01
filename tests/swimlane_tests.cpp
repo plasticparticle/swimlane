@@ -1,0 +1,740 @@
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QQuickWindow>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include "assistant.h"
+#include "bpmnio.h"
+#include "canvas.h"
+#include "document.h"
+#include "layout.h"
+#include "history.h"
+#include "ops.h"
+#include "project.h"
+#include "renderer.h"
+#include "theme.h"
+#include "translator.h"
+
+namespace {
+
+// A process without any drawing: lanes, a decision, a loop back, a note,
+// and an attribute the modeler does not know.
+QByteArray fixture() {
+    QFile file(QString(SRCDIR) + "/fixtures/leave.bpmn");
+    if (!file.open(QIODevice::ReadOnly))
+        qFatal("fixture missing");
+    return file.readAll();
+}
+const QByteArray kBare = fixture();
+
+
+Diagram bare() {
+    Diagram d;
+    QString error;
+    if (!BpmnIO::load(kBare, d, &error))
+        qFatal("%s", qPrintable(error));
+    Layout::finishImport(d);
+    return d;
+}
+
+}
+
+class SwimlaneTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase()
+    {
+        // Keeps version copies and settings out of the user's own folders.
+        QStandardPaths::setTestModeEnabled(true);
+    }
+
+    void readsAProcessWithoutADrawing()
+    {
+        Diagram d;
+        QString error;
+        QVERIFY2(BpmnIO::load(kBare, d, &error), qPrintable(error));
+        QCOMPARE(d.name, QString("Leave request"));
+        QVERIFY(d.meta.value("needsLayout").toBool());
+        QCOMPARE(d.node("Fill")->parent, QString("L1"));
+        QCOMPARE(d.node("Decide")->parent, QString("L2"));
+        QCOMPARE(d.node("End")->props.value("eventDefinition").toString(), QString("terminate"));
+        QCOMPARE(d.node("Note")->name, QString("Only for full days"));
+        QVERIFY(d.edge("F4")->props.value("default").toBool());
+        QVERIFY(d.edge("F3")->props.value("conditional").toBool());
+    }
+
+    void rejectsWhatIsNotBpmn()
+    {
+        Diagram d;
+        QString error;
+        QVERIFY(!BpmnIO::load("<html/>", d, &error));
+        QVERIFY(!error.isEmpty());
+        QVERIFY(!BpmnIO::load("not xml at all <", d, &error));
+    }
+
+    void layoutPlacesEverythingWithoutOverlap()
+    {
+        const Diagram d = bare();
+        for (const auto &n : d.nodes)
+            QVERIFY2(n.rect.width() > 0 && n.rect.height() > 0, qPrintable(n.id));
+        for (const auto &a : d.nodes)
+            for (const auto &b : d.nodes)
+                if (a.id < b.id && !Types::isContainer(a.type) && !Types::isContainer(b.type))
+                    QVERIFY2(!a.rect.intersects(b.rect), qPrintable(a.id + " overlaps " + b.id));
+        // Each step lies inside its lane, and the flow runs left to right.
+        QVERIFY(d.node("L1")->rect.contains(d.node("Fill")->rect));
+        QVERIFY(d.node("L2")->rect.contains(d.node("Ok")->rect));
+        QVERIFY(d.node("Start")->rect.right() < d.node("Fill")->rect.left());
+        QVERIFY(d.node("Fill")->rect.right() < d.node("Decide")->rect.left());
+        QVERIFY(d.node("L1")->rect.bottom() <= d.node("L2")->rect.top() + 0.5);
+        for (const auto &e : d.edges)
+            QVERIFY2(e.points.size() >= 2, qPrintable(e.id));
+        // Flows bend only at right angles.
+        for (const auto &e : d.edges) {
+            if (e.type != "bpmn:sequenceFlow") continue;
+            for (int i = 0; i + 1 < e.points.size(); ++i)
+                QVERIFY2(qAbs(e.points[i].x() - e.points[i + 1].x()) < 0.5 || qAbs(e.points[i].y() - e.points[i + 1].y()) < 0.5,
+                         qPrintable(e.id));
+        }
+    }
+
+    void roundTripKeepsWhatItDoesNotUnderstand()
+    {
+        const Diagram d = bare();
+        QString error;
+        const QByteArray xml = BpmnIO::save(d, &error);
+        QVERIFY2(!xml.isEmpty(), qPrintable(error));
+        QVERIFY(xml.contains("acme:form=\"leave-1\""));
+        QVERIFY(xml.contains("<acme:hint>keep me</acme:hint>"));
+        QVERIFY(xml.contains("${ok}"));
+        QVERIFY(xml.contains("default=\"F4\""));
+        QVERIFY(xml.contains("terminateEventDefinition"));
+        QVERIFY(xml.contains("BPMNShape"));
+
+        Diagram again;
+        QVERIFY2(BpmnIO::load(xml, again, &error), qPrintable(error));
+        QVERIFY(!again.meta.value("needsLayout").toBool());
+        QCOMPARE(again.nodes.size(), d.nodes.size());
+        QCOMPARE(again.edges.size(), d.edges.size());
+        QCOMPARE(again.node("Fill")->rect, d.node("Fill")->rect);
+        QCOMPARE(again.node("Fill")->parent, QString("L1"));
+        QCOMPARE(again.edge("F4")->points.size(), d.edge("F4")->points.size());
+    }
+
+    void changedEventTypeIsWrittenOut()
+    {
+        Diagram d = bare();
+        d.node("End")->props["eventDefinition"] = "message";
+        const QByteArray xml = BpmnIO::save(d, nullptr);
+        QVERIFY(xml.contains("messageEventDefinition"));
+        QVERIFY(!xml.contains("terminateEventDefinition"));
+    }
+
+    void pooledProcessBecomesACollaboration()
+    {
+        Diagram d;
+        const auto ops = QJsonDocument::fromJson(R"([
+            {"op":"add","id":"A","type":"bpmn:participant","name":"Shop"},
+            {"op":"add","id":"B","type":"bpmn:participant","name":"Customer"},
+            {"op":"add","id":"T1","type":"bpmn:sendTask","name":"Send offer","parent":"A"},
+            {"op":"add","id":"T2","type":"bpmn:receiveTask","name":"Read offer","parent":"B"},
+            {"op":"connect","from":"T1","to":"T2"},
+            {"op":"layout"}])").array();
+        const Ops::Result result = Ops::apply(d, ops);
+        QVERIFY2(result.errors.isEmpty(), qPrintable(result.errors.join("; ")));
+        QCOMPARE(d.edges.first().type, QString("bpmn:messageFlow"));
+        QVERIFY(d.node("A")->rect.bottom() < d.node("B")->rect.top());
+
+        const QByteArray xml = BpmnIO::save(d, nullptr);
+        QVERIFY(xml.contains("<bpmn:collaboration"));
+        QVERIFY(xml.contains("<bpmn:messageFlow"));
+        Diagram again;
+        QVERIFY(BpmnIO::load(xml, again, nullptr));
+        QCOMPARE(again.node("T2")->parent, QString("B"));
+    }
+
+    void operationsEditAndReportMistakes()
+    {
+        Diagram d = bare();
+        const auto ops = QJsonDocument::fromJson(R"([
+            {"op":"add","id":"Tell","type":"bpmn:sendTask","name":"Tell the team","parent":"L2"},
+            {"op":"connect","from":"Ok","to":"Tell"},
+            {"op":"rename","id":"Ok","name":"Book it"},
+            {"op":"delete","id":"Note"},
+            {"op":"connect","from":"Nowhere","to":"Tell"},
+            {"op":"add","type":"bpmn:unicorn"}])").array();
+        const Ops::Result result = Ops::apply(d, ops);
+        QCOMPARE(result.applied, 4);
+        QCOMPARE(result.errors.size(), 2);
+        QCOMPARE(d.node("Ok")->name, QString("Book it"));
+        QVERIFY(!d.node("Note"));
+        QVERIFY(!d.edge("A1"));
+        // The new task was fitted in beside the one it follows.
+        QVERIFY(d.node("Tell")->rect.left() > d.node("Ok")->rect.right());
+        for (const auto &n : d.nodes)
+            if (n.id != "Tell" && !Types::isContainer(n.type))
+                QVERIFY2(!n.rect.intersects(d.node("Tell")->rect), qPrintable(n.id));
+    }
+
+    void checkFindsLooseEnds()
+    {
+        Diagram d = bare();
+        QCOMPARE(Ops::check(d).size(), 0);
+        d.removeEdge("F5");
+        const QJsonArray issues = Ops::check(d);
+        QCOMPARE(issues.size(), 2);
+        QVERIFY(issues.first().toObject().value("message").toString().contains("Book the leave"));
+    }
+
+    void otherNotationsNeedTheirOwnFormat()
+    {
+        QTemporaryDir dir;
+        Diagram d;
+        Ops::apply(d, QJsonDocument::fromJson(R"([
+            {"op":"add","id":"E1","type":"epc:event","name":"Order in"},
+            {"op":"add","id":"F1","type":"epc:function","name":"Check order"},
+            {"op":"connect","from":"E1","to":"F1"}])").array());
+        QCOMPARE(d.edges.first().type, QString("flow:line"));
+        QString error;
+        QVERIFY(!Files::save(dir.filePath("x.bpmn"), d, &error));
+        QVERIFY(!error.isEmpty());
+        QVERIFY2(Files::save(dir.filePath("x.swim"), d, &error), qPrintable(error));
+        Diagram again;
+        QVERIFY(Files::load(dir.filePath("x.swim"), again, &error));
+        QCOMPARE(again.nodes.size(), 2);
+        QCOMPARE(again.node("F1")->rect, d.node("F1")->rect);
+    }
+
+    void exportsEveryFormat()
+    {
+        QTemporaryDir dir;
+        const Diagram d = bare();
+        QString error;
+        for (const QString &suffix : {QString("svg"), QString("pdf"), QString("png")}) {
+            const QString path = dir.filePath("out." + suffix);
+            QVERIFY2(Render::exportFile(d, path, false, QColor("#FFD60A"), &error), qPrintable(error));
+            QVERIFY(QFileInfo(path).size() > 500);
+            QVERIFY(!QFileInfo::exists(path + ".part"));
+        }
+        QFile svg(dir.filePath("out.svg"));
+        QVERIFY(svg.open(QIODevice::ReadOnly));
+        QVERIFY(svg.readAll().contains("<path"));
+        QVERIFY(!Render::exportFile(d, dir.filePath("out.gif"), false, QColor("#FFD60A"), &error));
+        QVERIFY(!Render::exportFile(Diagram(), dir.filePath("empty.svg"), false, QColor("#FFD60A"), &error));
+    }
+
+    void documentUndoesAndNeverTouchesTheOriginal()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("leave.bpmn");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(kBare);
+        file.close();
+
+        Document doc;
+        QVERIFY(doc.open(path));
+        QVERIFY(!doc.dirty());
+        QVERIFY(!doc.canUndo());
+        doc.rename("Ok", "Book it");
+        QVERIFY(doc.dirty());
+        const QString added = doc.appendNode("Ok", "bpmn:task");
+        QVERIFY(!added.isEmpty());
+        QCOMPARE(doc.diagram().node(added)->parent, QString("L2"));
+        doc.undo();
+        QVERIFY(!doc.diagram().node(added));
+        doc.undo();
+        QCOMPARE(doc.diagram().node("Ok")->name, QString("Book the leave"));
+        doc.redo();
+        QCOMPARE(doc.diagram().node("Ok")->name, QString("Book it"));
+
+        // Opening and editing leaves the file as it was until Save.
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), kBare);
+        file.close();
+        QVERIFY(doc.saveAs(dir.filePath("copy.bpmn")));
+        QVERIFY(!doc.dirty());
+        QVERIFY(!doc.open(dir.filePath("missing.bpmn")));
+        QVERIFY(!doc.message().isEmpty());
+    }
+
+    void movingANodeIntoAnotherLaneReparentsIt()
+    {
+        Document doc;
+        QTemporaryDir dir;
+        QFile file(dir.filePath("leave.bpmn"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(kBare);
+        file.close();
+        QVERIFY(doc.open(file.fileName()));
+        const double dy = doc.diagram().node("L2")->rect.center().y() - doc.diagram().node("Start")->rect.center().y();
+        doc.setSelection({"Start"});
+        doc.beginMove();
+        doc.moveBy(QPointF(0, dy));
+        doc.endMove();
+        QCOMPARE(doc.diagram().node("Start")->parent, QString("L2"));
+        QVERIFY(doc.diagram().edge("F1")->points.size() >= 2);
+        doc.undo();
+        QCOMPARE(doc.diagram().node("Start")->parent, QString("L1"));
+    }
+
+    void canvasSelectsAndDragsWithTheMouse()
+    {
+        Document doc;
+        const QString id = doc.addNode("bpmn:task", 200, 200);
+        doc.addNode("bpmn:endEvent", 500, 200);
+        QQuickWindow window;
+        window.resize(800, 600);
+        Canvas canvas(window.contentItem());
+        canvas.setSize(QSizeF(800, 600));
+        canvas.setDocument(&doc);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        doc.clearSelection();
+
+        const QRectF before = doc.diagram().node(id)->rect;
+        const QPoint at = canvas.itemRect(id).center().toPoint();
+        QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, at);
+        QCOMPARE(doc.selection(), QStringList{id});
+        QTest::mouseMove(&window, at + QPoint(30, 0));
+        QTest::mouseMove(&window, at + QPoint(60, 40));
+        QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, at + QPoint(60, 40));
+        const QRectF after = doc.diagram().node(id)->rect;
+        QVERIFY(after.x() > before.x() && after.y() > before.y());
+        // Moves land on the 10 px grid.
+        QCOMPARE(std::fmod(after.x() - before.x(), 10.0), 0.0);
+        QVERIFY(doc.canUndo());
+
+        // A click on empty space clears the selection.
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, QPoint(5, 5));
+        QVERIFY(doc.selection().isEmpty());
+
+        // Connecting: pick the source, then click the target.
+        doc.select(id);
+        canvas.startConnect();
+        QVERIFY(canvas.connecting());
+        const int flows = doc.diagram().edges.size();
+        const QString other = doc.diagram().nodes.last().id;
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, canvas.itemRect(other).center().toPoint());
+        QCOMPARE(doc.diagram().edges.size(), flows + 1);
+        QCOMPARE(doc.diagram().edges.last().type, QString("bpmn:sequenceFlow"));
+        QVERIFY(!canvas.connecting());
+    }
+
+    void unrelatedFlowsNeverShareALine()
+    {
+        // Two pools that talk to each other a lot: the hard case for routing.
+        Diagram d;
+        QJsonArray ops;
+        auto add = [&](const QJsonObject &o) { ops.append(o); };
+        add({{"op", "add"}, {"id", "A"}, {"type", "bpmn:participant"}, {"name", "Shop"}});
+        add({{"op", "add"}, {"id", "B"}, {"type", "bpmn:participant"}, {"name", "Bank"}});
+        for (const QString &pool : {QString("A"), QString("B")})
+            for (int i = 0; i < 6; ++i) {
+                add({{"op", "add"}, {"id", pool + QString::number(i)}, {"type", i == 3 ? "bpmn:exclusiveGateway" : "bpmn:task"},
+                     {"name", "Step"}, {"parent", pool}});
+                if (i > 0) add({{"op", "connect"}, {"from", pool + QString::number(i - 1)}, {"to", pool + QString::number(i)}});
+            }
+        add({{"op", "connect"}, {"from", "A3"}, {"to", "A1"}});
+        add({{"op", "connect"}, {"from", "A3"}, {"to", "A5"}});
+        add({{"op", "connect"}, {"from", "B3"}, {"to", "B0"}});
+        add({{"op", "connect"}, {"from", "A0"}, {"to", "B2"}});
+        add({{"op", "connect"}, {"from", "B2"}, {"to", "A1"}});
+        add({{"op", "connect"}, {"from", "A2"}, {"to", "B4"}});
+        add({{"op", "connect"}, {"from", "B4"}, {"to", "A2"}});
+        add({{"op", "connect"}, {"from", "A4"}, {"to", "B5"}});
+        add({{"op", "connect"}, {"from", "B5"}, {"to", "A5"}});
+        add({{"op", "layout"}});
+        QVERIFY(Ops::apply(d, ops).errors.isEmpty());
+        QCOMPARE(sharedLines(d), QStringList());
+        QCOMPARE(flowsThroughShapes(d), QStringList());
+        QCOMPARE(flowsAlongBorders(d), QStringList());
+        QCOMPARE(flowsAlongBorders(bare()), QStringList());
+        QCOMPARE(sharedLines(bare()), QStringList());
+        QCOMPARE(flowsThroughShapes(bare()), QStringList());
+
+        // Moving a shape re-routes its flows, and they stay apart.
+        Document doc;
+        doc.applyOps(ops, nullptr);
+        doc.setSelection({"A2"});
+        doc.beginMove();
+        doc.moveBy(QPointF(40, 30));
+        doc.endMove();
+        QCOMPARE(sharedLines(doc.diagram()), QStringList());
+    }
+
+    void aFlowEndCanBeDockedByHand()
+    {
+        Document doc;
+        const QString a = doc.addNode("bpmn:task", 200, 200), b = doc.addNode("bpmn:task", 500, 200);
+        const QString flow = doc.connectNodes(a, b);
+        const Edge *e = doc.diagram().edge(flow);
+        const QRectF target = doc.diagram().node(b)->rect;
+        // Left to its own devices it takes the facing connection points.
+        QCOMPARE(e->points.first(), QPointF(doc.diagram().node(a)->rect.right(), 200));
+        QCOMPARE(e->points.last(), QPointF(target.left(), 200));
+        QCOMPARE(e->points.size(), 2);
+
+        // Dragged above the target, the end snaps to the top connection
+        // point and the flow bends around to reach it from above.
+        doc.beginEdgeEnd(flow, false);
+        doc.dragEdgeEnd(QPointF(target.center().x() + 4, target.top() - 30), b, 12);
+        doc.endEdgeEnd();
+        e = doc.diagram().edge(flow);
+        QCOMPARE(e->props.value("targetSide").toString(), QString("top"));
+        QCOMPARE(e->points.last(), QPointF(target.center().x(), target.top()));
+        QVERIFY(e->points.size() >= 3);
+        QVERIFY(e->points[e->points.size() - 2].y() < target.top());
+        QCOMPARE(flowsThroughShapes(doc.diagram()), QStringList());
+
+        // Away from the middle it stays where it was dropped, on the edge.
+        doc.beginEdgeEnd(flow, false);
+        doc.dragEdgeEnd(QPointF(target.left() + 30, target.top() - 10), b, 12);
+        doc.endEdgeEnd();
+        e = doc.diagram().edge(flow);
+        QCOMPARE(e->points.last(), QPointF(target.left() + 30, target.top()));
+
+        // It follows the shape, survives saving, and can be handed back.
+        doc.setSelection({b});
+        doc.beginMove();
+        doc.moveBy(QPointF(0, 100));
+        doc.endMove();
+        e = doc.diagram().edge(flow);
+        QCOMPARE(e->points.last(), QPointF(target.left() + 30, target.top() + 100));
+        Diagram again;
+        QVERIFY(BpmnIO::load(BpmnIO::save(doc.diagram(), nullptr), again, nullptr));
+        QCOMPARE(again.edge(flow)->props.value("targetSide").toString(), QString("top"));
+        QCOMPARE(again.edge(flow)->props.value("targetAt").toDouble(), 0.25);
+        doc.resetRoute(flow);
+        QVERIFY(!doc.diagram().edge(flow)->props.contains("targetSide"));
+
+        // Dropped on another shape, the flow now leads there.
+        const QString c = doc.addNode("bpmn:endEvent", 500, 500);
+        doc.beginEdgeEnd(flow, false);
+        doc.dragEdgeEnd(doc.diagram().node(c)->rect.center() - QPointF(30, 0), c, 12);
+        doc.endEdgeEnd();
+        QCOMPARE(doc.diagram().edge(flow)->target, c);
+    }
+
+    void badlyDrawnFlowsAreRepairedOnOpening()
+    {
+        // A file whose author drew one flow from centre to centre, right
+        // through the shapes. Only that one is touched.
+        Diagram d = bare();
+        d.edge("F1")->points = {d.node("Start")->rect.center(), d.node("Fill")->rect.center()};
+        const QVector<QPointF> untouched = d.edge("F2")->points;
+        Diagram loaded;
+        QVERIFY(BpmnIO::load(BpmnIO::save(d, nullptr), loaded, nullptr));
+        Layout::finishImport(loaded);
+        QCOMPARE(loaded.meta.value("redrawn").toInt(), 1);
+        QCOMPARE(loaded.edge("F2")->points, untouched);
+        QCOMPARE(loaded.edge("F1")->points.first(), QPointF(loaded.node("Start")->rect.right(), loaded.node("Start")->rect.center().y()));
+
+        // When much of the drawing is like that, all flows are drawn alike.
+        d.edge("F5")->points = {QPointF(d.node("Start")->rect.center().x(), d.node("Ok")->rect.center().y() + 3),
+                                QPointF(d.node("End")->rect.left(), d.node("End")->rect.center().y())};
+        QVERIFY(BpmnIO::load(BpmnIO::save(d, nullptr), loaded, nullptr));
+        Layout::finishImport(loaded);
+        QCOMPARE(loaded.meta.value("redrawn").toInt(), 6);
+        QCOMPARE(flowsThroughShapes(loaded), QStringList());
+        for (const auto &e : loaded.edges)
+            for (int i = 0; e.type == "bpmn:sequenceFlow" && i + 1 < e.points.size(); ++i)
+                QVERIFY2(qAbs(e.points[i].x() - e.points[i + 1].x()) < 0.5 || qAbs(e.points[i].y() - e.points[i + 1].y()) < 0.5,
+                         qPrintable(e.id));
+    }
+
+    void slightlyMisalignedShapesStillGetAStraightFlow()
+    {
+        Document doc;
+        const QString a = doc.addNode("bpmn:task", 200, 200), b = doc.addNode("bpmn:task", 500, 200);
+        doc.setSelection({b});
+        doc.beginMove();
+        doc.moveBy(QPointF(0, 6));
+        doc.endMove();
+        const QString flow = doc.connectNodes(a, b);
+        QCOMPARE(doc.diagram().edge(flow)->points.size(), 2);
+
+        // Redrawing every flow keeps the shapes where they are.
+        const QRectF before = doc.diagram().node(b)->rect;
+        doc.rerouteFlows();
+        QCOMPARE(doc.diagram().node(b)->rect, before);
+        QCOMPARE(doc.diagram().edge(flow)->points.size(), 2);
+        doc.undo();
+        QVERIFY(doc.canRedo());
+    }
+
+    void assistantRepliesAreSplitIntoTextAndOperations()
+    {
+        QJsonArray ops;
+        const QString shown = Assistant::extractOps(
+            "I will add a step.\n\n```bpmops\n[{\"op\":\"add\",\"type\":\"bpmn:task\",\"name\":\"X\"}]\n```\n", &ops);
+        QCOMPARE(shown, QString("I will add a step."));
+        QCOMPARE(ops.size(), 1);
+
+        // Ordinary JSON in an answer is not mistaken for changes.
+        QJsonArray none;
+        const QString kept = Assistant::extractOps("Example:\n```json\n{\"a\": 1}\n```", &none);
+        QVERIFY(none.isEmpty());
+        QVERIFY(kept.contains("\"a\": 1"));
+    }
+
+    void assistantPromptCarriesTheDiagramAndSelection()
+    {
+        Document doc;
+        doc.addNode("bpmn:task", 100, 100);
+        doc.rename(doc.selection().first(), "Check the order");
+        Assistant assistant(&doc);
+        const QString prompt = assistant.buildPrompt("What is this?");
+        QVERIFY(prompt.contains("Check the order"));
+        QVERIFY(prompt.contains("Selected by the user"));
+        QVERIFY(prompt.endsWith("User: What is this?"));
+        QVERIFY(Assistant::systemPrompt().contains("bpmn:userTask"));
+    }
+
+    void projectListsWhatIsInItsFolder()
+    {
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath("notes");
+        QDir(dir.path()).mkpath(".git");
+        QDir(dir.path()).mkpath("node_modules");
+        write(dir.path() + "/leave.bpmn", kBare);
+        write(dir.path() + "/exported.xml", kBare);
+        write(dir.path() + "/notes/roles.md", "# Roles\n\nMara signs off.\n");
+        write(dir.path() + "/board.png", "not really a picture");
+        write(dir.path() + "/.git/config", "x");
+        write(dir.path() + "/node_modules/tool.js", "x");
+
+        Project project(false);
+        QVERIFY(!project.openFolder(dir.path() + "/missing"));
+        QVERIFY(project.openFolder(dir.path()));
+        QCOMPARE(project.name(), QFileInfo(dir.path()).fileName());
+        QHash<QString, QString> kinds;
+        for (const auto &v : project.files())
+            kinds.insert(v.toMap().value("path").toString(), v.toMap().value("kind").toString());
+        QCOMPARE(kinds.value("leave.bpmn"), QString("diagram"));
+        QCOMPARE(kinds.value("exported.xml"), QString("diagram"));
+        QCOMPARE(kinds.value("notes"), QString("folder"));
+        QCOMPARE(kinds.value("notes/roles.md"), QString("text"));
+        QCOMPARE(kinds.value("board.png"), QString("image"));
+        // Tooling and hidden folders are not the project's material.
+        QCOMPARE(project.fileCount(), 4);
+        QVERIFY(project.contains(dir.path() + "/notes/roles.md"));
+        QVERIFY(!project.contains("/etc/hostname"));
+    }
+
+    void projectTakesFilesInWithoutReplacingAny()
+    {
+        QTemporaryDir dir, elsewhere;
+        write(elsewhere.path() + "/plan.txt", "new");
+        write(dir.path() + "/plan.txt", "old");
+        Project project(false);
+        QVERIFY(project.openFolder(dir.path()));
+        QCOMPARE(project.addFiles({elsewhere.path() + "/plan.txt"}), 1);
+        QFile kept(dir.path() + "/plan.txt"), copy(dir.path() + "/plan 2.txt");
+        QVERIFY(kept.open(QIODevice::ReadOnly) && copy.open(QIODevice::ReadOnly));
+        QCOMPARE(kept.readAll(), QByteArray("old"));
+        QCOMPARE(copy.readAll(), QByteArray("new"));
+
+        // A new project is a new folder, opened right away.
+        Project fresh(false);
+        QVERIFY(fresh.create(elsewhere.path() + "/Order handling"));
+        QCOMPARE(fresh.name(), QString("Order handling"));
+        QVERIFY(QFileInfo(elsewhere.path() + "/Order handling").isDir());
+        QVERIFY(!fresh.create(elsewhere.path() + "/plan.txt"));
+
+        QCOMPARE(project.newNote("Open questions"), QString("Open questions.md"));
+        QCOMPARE(project.newNote("Open questions"), QString("Open questions 2.md"));
+        QCOMPARE(project.fileCount(), 4);
+    }
+
+    void assistantIsToldAboutTheProject()
+    {
+        QTemporaryDir dir;
+        write(dir.path() + "/leave.bpmn", kBare);
+        write(dir.path() + "/other.bpmn", kBare);
+        write(dir.path() + "/roles.md", "Mara signs off repairs over 300 EUR.\n");
+        write(dir.path() + "/huge.txt", QByteArray(400000, 'x'));
+        write(dir.path() + "/board.png", QByteArray("\x89PNG\0\0", 6));
+
+        Project project(false);
+        QVERIFY(project.openFolder(dir.path()));
+        Document doc;
+        QVERIFY(doc.open(dir.path() + "/leave.bpmn"));
+        Assistant assistant(&doc);
+        QVERIFY(!assistant.buildPrompt("Hi").contains("Mara"));
+        assistant.setProject(&project);
+        const QString prompt = assistant.buildPrompt("Who signs off?");
+        QVERIFY(prompt.contains("Mara signs off repairs"));
+        QVERIFY(prompt.contains(", the open diagram)"));
+        // The other diagram comes along as structure; the open one only once.
+        QVERIFY(prompt.contains("=== other.bpmn (diagram, as JSON) ==="));
+        QVERIFY(!prompt.contains("=== leave.bpmn"));
+        // Images are listed, to be looked at on demand; long notes are cut.
+        QVERIFY(prompt.contains("- board.png (image"));
+        QVERIFY(prompt.contains("cut here"));
+        QVERIFY(prompt.toUtf8().size() < 200000);
+        QVERIFY(prompt.endsWith("User: Who signs off?"));
+        QVERIFY(Assistant::systemPrompt(true).contains("read-only"));
+        QVERIFY(Assistant::systemPrompt(false).contains("cannot run tools"));
+
+        // What does not fit is named, so the assistant can read it itself.
+        QVERIFY(project.context(doc.filePath(), 2000).contains("Not included here for size"));
+    }
+
+    void everySaveKeepsAVersionThatCanBeBroughtBack()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/leave.bpmn";
+        write(path, kBare);
+        Project project(false);
+        QVERIFY(project.openFolder(dir.path()));
+        Document doc;
+        QVERIFY(doc.open(path));
+        QVERIFY(doc.versions().isEmpty());
+        const int before = doc.diagram().nodes.size();
+
+        doc.addNode("bpmn:task", 40, 40);
+        doc.rename(doc.selection().first(), "Added later");
+        QVERIFY(doc.save());
+        // The file as it arrived, and the state just saved.
+        QCOMPARE(doc.versions().size(), 2);
+        QVERIFY(doc.save());
+        QCOMPARE(doc.versions().size(), 2);
+        // The copies travel with the project, out of sight of its file list.
+        QVERIFY(doc.versions().first().toMap().value("id").toString().startsWith(dir.path() + "/.swimlane/versions/leave.bpmn/"));
+        QCOMPARE(project.fileCount(), 1);
+
+        QVERIFY(doc.restoreVersion(doc.versions().last().toMap().value("id").toString()));
+        QCOMPARE(doc.diagram().nodes.size(), before);
+        QVERIFY(doc.dirty());
+        // Restoring is a step like any other.
+        doc.undo();
+        QCOMPARE(doc.diagram().nodes.size(), before + 1);
+        doc.redo();
+        QCOMPARE(doc.diagram().nodes.size(), before);
+        project.close();
+    }
+
+    void themeFallsBack()
+    {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QString("#FFD60A"));
+        QCOMPARE(theme.accentForeground(), QString("black"));
+    }
+
+    void themeReadsAccent()
+    {
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath("theme");
+        write(dir.path() + "/theme/colors.toml", "accent = \"#112233\"\n");
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QString("#112233"));
+        QCOMPARE(theme.accentForeground(), QString("white"));
+    }
+
+    void translatorFallsBackToEnglish()
+    {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("en"));
+        QVERIFY(translator.translate("Main", "Save").isNull());
+    }
+
+    void germanCatalogCoversTheInterface()
+    {
+        QTemporaryDir dir;
+        write(dir.path() + "/language", "de\n");
+        Translator translator(dir.path() + "/language", QString(SRCDIR) + "/../src/i18n");
+        QCOMPARE(translator.language(), QString("de"));
+        QCOMPARE(translator.translate("Main", "Save"), QString("Speichern"));
+        QCOMPARE(translator.translate("Types", "User task"), QString("Benutzeraufgabe"));
+        QCOMPARE(translator.translate("Main", "%n elements selected", nullptr, 1), QString("%n Element ausgewählt"));
+        QCOMPARE(translator.translate("Main", "%n elements selected", nullptr, 3), QString("%n Elemente ausgewählt"));
+    }
+
+private:
+    struct Stretch { bool horizontal; double c, lo, hi; };
+    static QVector<Stretch> stretches(const Edge &e)
+    {
+        QVector<Stretch> out;
+        for (int i = 0; i + 1 < e.points.size(); ++i) {
+            const QPointF a = e.points[i], b = e.points[i + 1];
+            const bool h = qAbs(a.y() - b.y()) < 0.5, v = qAbs(a.x() - b.x()) < 0.5;
+            if (h == v) continue;
+            out.append({h, h ? a.y() : a.x(), h ? qMin(a.x(), b.x()) : qMin(a.y(), b.y()), h ? qMax(a.x(), b.x()) : qMax(a.y(), b.y())});
+        }
+        return out;
+    }
+    // Pairs of flows that lie on top of each other without having their
+    // start or their end in common.
+    static QStringList sharedLines(const Diagram &d)
+    {
+        QStringList pairs;
+        for (int i = 0; i < d.edges.size(); ++i)
+            for (int k = i + 1; k < d.edges.size(); ++k) {
+                const Edge &a = d.edges[i], &b = d.edges[k];
+                if (a.source == b.source || a.target == b.target || a.type == "bpmn:association" || b.type == "bpmn:association")
+                    continue;
+                for (const auto &s : stretches(a))
+                    for (const auto &t : stretches(b))
+                        if (s.horizontal == t.horizontal && qAbs(s.c - t.c) < 3 && qMin(s.hi, t.hi) - qMax(s.lo, t.lo) > 2
+                            && !pairs.contains(a.id + "/" + b.id))
+                            pairs << a.id + "/" + b.id;
+            }
+        return pairs;
+    }
+    // Flows that run right beside the border of a pool or lane for a while.
+    static QStringList flowsAlongBorders(const Diagram &d)
+    {
+        QStringList hits;
+        for (const auto &e : d.edges) {
+            const QVector<Stretch> parts = stretches(e);
+            for (int i = 1; i + 1 < parts.size(); ++i) {
+                const Stretch &s = parts[i];
+                for (const auto &n : d.nodes) {
+                    if (!Types::isContainer(n.type) || s.hi - s.lo < 14)
+                        continue;
+                    const QRectF r = n.rect;
+                    const bool close = s.horizontal
+                        ? (qAbs(s.c - r.top()) < 8 || qAbs(s.c - r.bottom()) < 8) && qMin(s.hi, r.right()) - qMax(s.lo, r.left()) > 4
+                        : (qAbs(s.c - r.left()) < 8 || qAbs(s.c - r.right()) < 8) && qMin(s.hi, r.bottom()) - qMax(s.lo, r.top()) > 4;
+                    if (close && !hits.contains(e.id + " along " + n.id))
+                        hits << e.id + " along " + n.id;
+                }
+            }
+        }
+        return hits;
+    }
+    static QStringList flowsThroughShapes(const Diagram &d)
+    {
+        QStringList hits;
+        for (const auto &e : d.edges)
+            for (const auto &s : stretches(e))
+                for (const auto &n : d.nodes) {
+                    if (Types::isContainer(n.type) || n.id == e.source || n.id == e.target || e.type == "bpmn:association")
+                        continue;
+                    const QRectF r = n.rect.adjusted(1, 1, -1, -1);
+                    const bool hit = s.horizontal ? s.c > r.top() && s.c < r.bottom() && s.lo < r.right() && s.hi > r.left()
+                                                  : s.c > r.left() && s.c < r.right() && s.lo < r.bottom() && s.hi > r.top();
+                    if (hit && !hits.contains(e.id + " through " + n.id))
+                        hits << e.id + " through " + n.id;
+                }
+        return hits;
+    }
+
+    static void write(const QString &path, const QByteArray &contents)
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(contents);
+    }
+};
+
+QTEST_MAIN(SwimlaneTests)
+#include "swimlane_tests.moc"

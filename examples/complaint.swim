@@ -1,0 +1,326 @@
+{
+    "edges": [
+        {
+            "id": "Flow_1",
+            "points": [
+                [
+                    185,
+                    60
+                ],
+                [
+                    275,
+                    60
+                ]
+            ],
+            "source": "E1",
+            "target": "F1",
+            "type": "flow:line"
+        },
+        {
+            "id": "Flow_2",
+            "points": [
+                [
+                    405,
+                    60
+                ],
+                [
+                    540,
+                    60
+                ]
+            ],
+            "source": "F1",
+            "target": "X1",
+            "type": "flow:line"
+        },
+        {
+            "id": "Flow_3",
+            "points": [
+                [
+                    580,
+                    60
+                ],
+                [
+                    700,
+                    60
+                ]
+            ],
+            "source": "X1",
+            "target": "E2",
+            "type": "flow:line"
+        },
+        {
+            "id": "Flow_4",
+            "points": [
+                [
+                    560,
+                    80
+                ],
+                [
+                    560,
+                    180
+                ],
+                [
+                    700,
+                    180
+                ]
+            ],
+            "source": "X1",
+            "target": "E3",
+            "type": "flow:line"
+        },
+        {
+            "id": "Flow_5",
+            "points": [
+                [
+                    830,
+                    60
+                ],
+                [
+                    890,
+                    60
+                ]
+            ],
+            "source": "E2",
+            "target": "F2",
+            "type": "flow:line"
+        },
+        {
+            "id": "Flow_6",
+            "points": [
+                [
+                    830,
+                    180
+                ],
+                [
+                    890,
+                    180
+                ]
+            ],
+            "source": "E3",
+            "target": "F3",
+            "type": "flow:line"
+        },
+        {
+            "id": "Flow_7",
+            "points": [
+                [
+                    185,
+                    180
+                ],
+                [
+                    230,
+                    180
+                ],
+                [
+                    230,
+                    60
+                ],
+                [
+                    275,
+                    60
+                ]
+            ],
+            "source": "O1",
+            "target": "F1",
+            "type": "flow:line"
+        },
+        {
+            "id": "Flow_8",
+            "points": [
+                [
+                    185,
+                    300
+                ],
+                [
+                    230,
+                    300
+                ],
+                [
+                    230,
+                    60
+                ],
+                [
+                    275,
+                    60
+                ]
+            ],
+            "source": "S1",
+            "target": "F1",
+            "type": "flow:line"
+        },
+        {
+            "id": "Flow_9",
+            "points": [
+                [
+                    1020,
+                    60
+                ],
+                [
+                    1080,
+                    60
+                ]
+            ],
+            "source": "F2",
+            "target": "D1",
+            "type": "flow:line"
+        },
+        {
+            "id": "Flow_10",
+            "points": [
+                [
+                    200,
+                    420
+                ],
+                [
+                    260,
+                    420
+                ]
+            ],
+            "source": "V1",
+            "target": "V2",
+            "type": "flow:line"
+        },
+        {
+            "id": "Flow_11",
+            "points": [
+                [
+                    420,
+                    420
+                ],
+                [
+                    480,
+                    420
+                ]
+            ],
+            "source": "V2",
+            "target": "V3",
+            "type": "flow:line"
+        }
+    ],
+    "format": "swimlane",
+    "meta": {
+    },
+    "name": "complaint",
+    "nodes": [
+        {
+            "h": 60,
+            "id": "E1",
+            "name": "Complaint received",
+            "type": "epc:event",
+            "w": 130,
+            "x": 55,
+            "y": 30
+        },
+        {
+            "h": 60,
+            "id": "F1",
+            "name": "Record complaint",
+            "type": "epc:function",
+            "w": 130,
+            "x": 275,
+            "y": 30
+        },
+        {
+            "h": 54,
+            "id": "O1",
+            "name": "Service desk",
+            "type": "epc:orgUnit",
+            "w": 130,
+            "x": 55,
+            "y": 153
+        },
+        {
+            "h": 54,
+            "id": "S1",
+            "name": "Ticket system",
+            "type": "epc:infoSystem",
+            "w": 130,
+            "x": 55,
+            "y": 273
+        },
+        {
+            "h": 40,
+            "id": "X1",
+            "props": {
+                "labelPos": "top"
+            },
+            "type": "epc:xor",
+            "w": 40,
+            "x": 540,
+            "y": 40
+        },
+        {
+            "h": 60,
+            "id": "E2",
+            "name": "Complaint justified",
+            "type": "epc:event",
+            "w": 130,
+            "x": 700,
+            "y": 30
+        },
+        {
+            "h": 60,
+            "id": "E3",
+            "name": "Complaint rejected",
+            "type": "epc:event",
+            "w": 130,
+            "x": 700,
+            "y": 150
+        },
+        {
+            "h": 60,
+            "id": "F2",
+            "name": "Refund the customer",
+            "type": "epc:function",
+            "w": 130,
+            "x": 890,
+            "y": 30
+        },
+        {
+            "h": 60,
+            "id": "F3",
+            "name": "Explain the decision",
+            "type": "epc:function",
+            "w": 130,
+            "x": 890,
+            "y": 150
+        },
+        {
+            "h": 70,
+            "id": "D1",
+            "name": "Refund note",
+            "type": "flow:document",
+            "w": 130,
+            "x": 1080,
+            "y": 25
+        },
+        {
+            "h": 64,
+            "id": "V1",
+            "name": "Listen",
+            "type": "vc:start",
+            "w": 160,
+            "x": 40,
+            "y": 388
+        },
+        {
+            "h": 64,
+            "id": "V2",
+            "name": "Decide",
+            "type": "vc:chevron",
+            "w": 160,
+            "x": 260,
+            "y": 388
+        },
+        {
+            "h": 64,
+            "id": "V3",
+            "name": "Resolve",
+            "type": "vc:chevron",
+            "w": 160,
+            "x": 480,
+            "y": 388
+        }
+    ],
+    "version": 1
+}

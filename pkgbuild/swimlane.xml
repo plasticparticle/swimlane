@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/bpmn+xml">
+    <comment>BPMN 2.0 diagram</comment>
+    <sub-class-of type="application/xml"/>
+    <glob pattern="*.bpmn"/>
+    <glob pattern="*.bpmn2"/>
+  </mime-type>
+  <mime-type type="application/x-swimlane+json">
+    <comment>Swimlane diagram</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.swim"/>
+  </mime-type>
+</mime-info>

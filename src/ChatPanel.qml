@@ -1,0 +1,197 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+// Talk to Claude or Copilot about the open diagram, and let it edit.
+Item {
+    id: root
+
+    function focusInput() { input.forceActiveFocus() }
+    function submit() {
+        if (input.text.trim() === "" || assistant.busy) return
+        assistant.send(input.text)
+        input.text = ""
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 12
+        spacing: 8
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            ComboBox {
+                id: providerBox
+                Layout.fillWidth: true
+                Material.roundedScale: theme.radius
+                model: assistant.providers
+                textRole: "name"
+                valueRole: "id"
+                font.pixelSize: 13
+                currentIndex: { model; return Math.max(0, indexOfValue(assistant.provider)) }
+                onActivated: assistant.provider = currentValue
+            }
+            BarButton {
+                text: qsTr("Clear")
+                tip: qsTr("Start a new conversation")
+                enabled: assistant.messages.length > 0
+                onClicked: assistant.clear()
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: !assistant.available
+            text: assistant.provider === "copilot"
+                  ? qsTr("The GitHub Copilot CLI was not found. Install it and sign in with \"copilot login\".")
+                  : qsTr("Claude Code was not found. Install it and sign in by running \"claude\" once in a terminal.")
+            color: ui.errorText
+            font.pixelSize: 12
+            wrapMode: Text.Wrap
+        }
+
+        ListView {
+            id: list
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            spacing: 10
+            model: assistant.messages
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            onCountChanged: Qt.callLater(positionViewAtEnd)
+
+            // A ListView pins delegates to the left edge, so each one is a
+            // full-width row that places its bubble itself.
+            delegate: Item {
+                id: row
+                required property var modelData
+                readonly property bool mine: modelData.role === "user"
+                readonly property bool failed: modelData.role === "error"
+                width: list.width
+                height: bubble.height
+
+                Rectangle {
+                    id: bubble
+                    x: row.mine ? row.width - width - 8 : 0
+                    width: Math.min(row.width - 28, Math.max(60, body.implicitWidth + 24))
+                    height: content.height + 18
+                    radius: Math.min(8, theme.radius + 4)
+                    color: row.mine ? Qt.alpha(theme.accent, 0.16) : row.failed ? ui.errorBack : ui.bubble
+                    border.color: row.mine ? Qt.alpha(theme.accent, 0.35) : row.failed ? ui.errorBorder : ui.border
+
+                    Column {
+                        id: content
+                        x: 12
+                        y: 9
+                        width: bubble.width - 24
+                        spacing: 6
+                        TextEdit {
+                            id: body
+                            width: parent.width
+                            text: row.modelData.text
+                            textFormat: row.mine || row.failed ? TextEdit.PlainText : TextEdit.MarkdownText
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.Wrap
+                            color: row.failed ? ui.errorText : ui.text
+                            selectionColor: Qt.alpha(theme.accent, 0.4)
+                            font.pixelSize: 13
+                        }
+                        Text {
+                            visible: row.modelData.note !== ""
+                            width: parent.width
+                            text: row.modelData.note
+                            color: ui.accentText
+                            font.pixelSize: 11
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                }
+            }
+
+            Column {
+                anchors.centerIn: parent
+                width: parent.width - 16
+                spacing: 8
+                visible: assistant.messages.length === 0
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: qsTr("Ask about this diagram, or say what should change.")
+                    color: ui.muted
+                    font.pixelSize: 13
+                    wrapMode: Text.Wrap
+                    bottomPadding: 6
+                }
+                Repeater {
+                    model: [
+                        qsTr("Explain this process in plain words."),
+                        qsTr("Review it: gaps, dead ends, unclear steps."),
+                        qsTr("Where could this process be simpler?")
+                    ]
+                    Rectangle {
+                        required property string modelData
+                        width: parent.width
+                        height: hint.implicitHeight + 16
+                        radius: Math.min(6, theme.radius + 2)
+                        color: hintArea.containsMouse ? ui.hover : ui.cell
+                        border.color: ui.border
+                        Text {
+                            id: hint
+                            anchors.verticalCenter: parent.verticalCenter
+                            x: 12
+                            width: parent.width - 24
+                            text: modelData
+                            color: ui.soft
+                            font.pixelSize: 13
+                            wrapMode: Text.Wrap
+                        }
+                        MouseArea {
+                            id: hintArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            enabled: assistant.available && !assistant.busy
+                            onClicked: assistant.send(modelData)
+                        }
+                    }
+                }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: assistant.busy
+            spacing: 8
+            BusyIndicator { running: assistant.busy; implicitWidth: 22; implicitHeight: 22 }
+            Text { Layout.fillWidth: true; text: qsTr("Thinking…"); color: ui.muted; font.pixelSize: 12 }
+            BarButton { text: qsTr("Stop"); onClicked: assistant.stop() }
+        }
+
+        TextArea {
+            id: input
+            Layout.fillWidth: true
+            Layout.maximumHeight: 160
+            Material.roundedScale: theme.radius
+            placeholderText: qsTr("Message")
+            wrapMode: TextEdit.Wrap
+            font.pixelSize: 13
+            Keys.onPressed: (event) => {
+                if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
+                    root.submit()
+                    event.accepted = true
+                }
+            }
+        }
+        Text {
+            Layout.fillWidth: true
+            text: project.open
+                  ? qsTr("Enter sends, Shift+Enter starts a new line. The diagram and the project's notes and other diagrams go to the chosen service, which can also read the other files in the project folder.")
+                  : qsTr("Enter sends, Shift+Enter starts a new line. The diagram's names and structure go to the chosen service.")
+            color: ui.faint
+            font.pixelSize: 11
+            wrapMode: Text.Wrap
+        }
+    }
+}
