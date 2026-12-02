@@ -433,7 +433,7 @@ QStringList Diagram::find(const QString &query) const {
                 return false;
         const QString hay = (name + '\n' + Types::label(type) + '\n' + props.value("notes").toString() + '\n'
                              + props.value("data").toString() + '\n' + Types::labelsOf(props).join('\n') + '\n'
-                             + colorName(props)).toLower();
+                             + colorName(props) + '\n' + props.value("link").toString()).toLower();
         for (const QString &word : words)
             if (!hay.contains(word))
                 return false;

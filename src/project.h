@@ -71,7 +71,7 @@ public:
     Q_INVOKABLE bool restoreVersion(const QString &relative, const QString &id);
     static bool isNote(const QString &path);
 
-    static QString kindOf(const QString &path);
+    Q_INVOKABLE static QString kindOf(const QString &path);
 
     // What the assistant is told about the project: the list of files, the
     // other diagrams, and the text of the notes, within a size limit.

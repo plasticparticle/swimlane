@@ -61,6 +61,15 @@ ApplicationWindow {
         else if (action === "new") doc.newTab()
         else if (action === "openFile") doc.openInTab(pendingPath)
     }
+    // A link leads to a diagram, which opens beside this one, or to any
+    // other file, which opens in the app the desktop uses for it.
+    function followLink(link) {
+        if (link === "") return
+        if (/^[a-z][a-z0-9+.-]*:\/\//i.test(link)) { Qt.openUrlExternally(link); return }
+        const path = link.startsWith("/") ? link : project.open ? project.absolute(link) : doc.folder() + "/" + link
+        if (project.kindOf(path) === "diagram") doc.openInTab(path)
+        else if (!Qt.openUrlExternally("file://" + path)) doc.say(qsTr("Could not open %1.").arg(link))
+    }
     function closeTab(index) {
         if (index !== doc.currentTab) doc.switchTab(index)
         guard("closeTab")
@@ -291,6 +300,9 @@ ApplicationWindow {
                             MenuItem { text: qsTr("PDF, for printing"); onTriggered: win.exportAs("pdf") }
                             MenuItem { text: qsTr("PNG image"); onTriggered: win.exportAs("png") }
                             MenuSeparator {}
+                            MenuItem { text: qsTr("Documentation as a web page"); onTriggered: win.exportAs("html") }
+                            MenuItem { text: qsTr("Documentation as Markdown"); onTriggered: win.exportAs("md") }
+                            MenuSeparator {}
                             MenuItem { text: qsTr("Dark background"); checkable: true; checked: win.exportDark; onToggled: win.exportDark = checked }
                         }
                     }
@@ -410,6 +422,7 @@ ApplicationWindow {
                         accent: theme.accent
                         focus: true
                         onEditRequested: (id) => win.startEdit(id)
+                        onLinkRequested: (link) => win.followLink(link)
                         onViewChanged: win.finishEdit(true)
                     }
                     PinchHandler {
@@ -832,6 +845,14 @@ ApplicationWindow {
                             y: 10
                             width: parent.width - 24
                             spacing: 6
+                            Text {
+                                width: parent.width
+                                visible: (detailsCard.shown.link || "") !== ""
+                                text: "↗  " + (detailsCard.shown.link || "")
+                                color: ui.accentText
+                                font.pixelSize: 12
+                                elide: Text.ElideMiddle
+                            }
                             Flow {
                                 width: parent.width
                                 visible: (detailsCard.shown.labels || []).length > 0
@@ -956,7 +977,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             currentIndex: win.sideTab
-                            InspectorPanel { onReveal: (id) => canvas.reveal(id); onOpenTable: (id) => tableEditor.openFor(id) }
+                            InspectorPanel { onReveal: (id) => canvas.reveal(id); onOpenTable: (id) => tableEditor.openFor(id); onFollowLink: (link) => win.followLink(link) }
                             ChatPanel { id: chat }
                         }
                     }

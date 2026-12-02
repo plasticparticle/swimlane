@@ -1,4 +1,5 @@
 #include "cli.h"
+#include "docs.h"
 
 #include <QDir>
 #include <QFile>
@@ -218,8 +219,11 @@ int run(const QStringList &arguments) {
     }
     if (command == "export") {
         if (args.isEmpty())
-            return fail("usage: swimlane export FILE OUT.svg|.pdf|.png [--dark]", json);
-        if (!Render::exportFile(d, args.first(), dark, QColor("#FFD60A"), &error))
+            return fail("usage: swimlane export FILE OUT.svg|.pdf|.png|.html|.md [--dark]", json);
+        const QString kind = QFileInfo(args.first()).suffix().toLower();
+        const bool written = kind == "html" || kind == "htm" || kind == "md" ? Docs::write(d, args.first(), &error)
+                                                                             : Render::exportFile(d, args.first(), dark, QColor("#FFD60A"), &error);
+        if (!written)
             return fail(error, json);
         if (json) out() << QJsonDocument(QJsonObject{{"ok", true}, {"file", args.first()}}).toJson(QJsonDocument::Compact) << "\n";
         else out() << "Wrote " << args.first() << "\n";

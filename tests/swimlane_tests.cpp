@@ -12,6 +12,7 @@
 #include "canvas.h"
 #include "document.h"
 #include "layout.h"
+#include "docs.h"
 #include "history.h"
 #include "otherio.h"
 #include "ops.h"
@@ -1252,6 +1253,72 @@ private slots:
         for (const auto &n : doc.diagram().nodes)
             if (doc.diagram().colorOf(n.props) == QColor("#831311")) ++stillColoured;
         QCOMPARE(stillColoured, 1);
+        project.close();
+    }
+
+    void aDiagramIsWrittenUpForReaders()
+    {
+        Document doc;
+        QVERIFY(doc.open(QFINDTESTDATA("../examples/discount.dmn")));
+        doc.setProp("Discount", "notes", "Applies to **every** order.");
+        doc.setProp("Discount", "data", "discount: number - in percent");
+        doc.addLabel("Discount", "pricing");
+        doc.setProp("Loyalty", "link", "loyalty.bpmn");
+        const QString page = Docs::html(doc.diagram());
+        QVERIFY(page.contains("<svg") && page.contains("<strong>every</strong>"));
+        QVERIFY(page.contains("<span class=\"pill\">pricing</span>"));
+        QVERIFY(page.contains("<td class=\"mono\">discount</td>") && page.contains("in percent"));
+        QVERIFY(page.contains("th class=\"in\">Loyalty") && page.contains("&gt;= 1000"));
+        QVERIFY(page.contains("href=\"loyalty.bpmn\""));
+        // Markdown, with the picture as a file beside it.
+        QTemporaryDir dir;
+        QVERIFY(doc.exportTo(dir.path() + "/discount.md", false));
+        QVERIFY(QFile::exists(dir.path() + "/discount.svg"));
+        QFile written(dir.path() + "/discount.md");
+        QVERIFY(written.open(QIODevice::ReadOnly));
+        const QByteArray text = written.readAll();
+        QVERIFY(text.contains("![Bike discount](discount.svg)") && text.contains("| FIRST | Loyalty | Order total | Discount in % |"));
+    }
+
+    void theAssistantCanWriteOtherFilesOfTheProject()
+    {
+        QTemporaryDir dir;
+        write(dir.path() + "/a.bpmn", kBare);
+        write(dir.path() + "/b.bpmn", kBare);
+        Project project(false);
+        QVERIFY(project.openFolder(dir.path()));
+        Document doc;
+        QVERIFY(doc.open(dir.path() + "/a.bpmn"));
+        Assistant assistant(&doc);
+        assistant.setProject(&project);
+        const int before = doc.diagram().nodes.size();
+        const QString note = assistant.applyReply(QJsonArray{
+            QJsonObject{{"op", "add"}, {"id", "Here"}, {"type", "bpmn:task"}, {"name", "In the open one"}},
+            QJsonObject{{"op", "add"}, {"id", "There"}, {"type", "bpmn:task"}, {"name", "In the other one"}, {"file", "b.bpmn"}},
+            QJsonObject{{"op", "add"}, {"id", "D1"}, {"type", "dmn:decision"}, {"name", "Approve?"}, {"file", "rules/approve.dmn"}},
+            QJsonObject{{"op", "note"}, {"file", "notes/why.md"}, {"text", "# Why\n\nBecause."}},
+            QJsonObject{{"op", "note"}, {"file", "../outside.md"}, {"text", "no"}},
+            QJsonObject{{"op", "note"}, {"file", ".swimlane/palette.json"}, {"text", "no"}}});
+        QCOMPARE(doc.diagram().nodes.size(), before + 1);
+        QVERIFY(doc.diagram().contains("Here"));
+        Diagram other;
+        QString error;
+        QVERIFY(Files::load(dir.path() + "/b.bpmn", other, &error));
+        QVERIFY(other.contains("There"));
+        QVERIFY(Files::load(dir.path() + "/rules/approve.dmn", other, &error));
+        QCOMPARE(other.node("D1")->name, QString("Approve?"));
+        QFile why(dir.path() + "/notes/why.md");
+        QVERIFY(why.open(QIODevice::ReadOnly));
+        QVERIFY(why.readAll().startsWith("# Why"));
+        QVERIFY(!QFile::exists(QFileInfo(dir.path()).absolutePath() + "/outside.md"));
+        QVERIFY(!QFile::exists(dir.path() + "/.swimlane/palette.json"));
+        QVERIFY2(note.count("left alone") == 2, qPrintable(note));
+        // The other diagram can be put back from its versions.
+        QVERIFY(History::versions(dir.path() + "/b.bpmn").size() >= 2);
+        // The conversation is there again for this project.
+        Assistant next(&doc);
+        next.setProject(&project);
+        QVERIFY(next.messages().isEmpty());
         project.close();
     }
 

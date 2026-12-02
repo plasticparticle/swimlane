@@ -61,17 +61,18 @@ bool takeDocumentation(const QDomElement &el, QVariantMap &props) {
 
 // The colour and the labels of an element are attributes in Swimlane's own
 // namespace, which other BPMN tools skip.
-const QStringList kSwimAttrs{"swim:sticker", "swim:color", "swim:labels"};
+const QStringList kSwimAttrs{"swim:sticker", "swim:color", "swim:labels", "swim:link"};
 
 void takeSwim(const QDomElement &el, QVariantMap &props) {
     if (el.hasAttribute("swim:sticker")) props["sticker"] = el.attribute("swim:sticker");
     if (el.hasAttribute("swim:color")) props["color"] = el.attribute("swim:color");
+    if (el.hasAttribute("swim:link")) props["link"] = el.attribute("swim:link");
     const QStringList labels = Types::labels(el.attribute("swim:labels"));
     if (!labels.isEmpty()) props["labels"] = labels;
 }
 
 bool usesSwim(const QVariantMap &props) {
-    return props.contains("sticker") || props.contains("color") || !Types::labelsOf(props).isEmpty();
+    return props.contains("sticker") || props.contains("color") || props.contains("link") || !Types::labelsOf(props).isEmpty();
 }
 
 // A colour another BPMN tool gave an element (bpmn.io's attribute, or the
@@ -396,6 +397,7 @@ struct Saver {
         QString text;
         if (props.contains("sticker")) text += " swim:sticker=\"" + esc(props.value("sticker").toString()) + "\"";
         if (props.contains("color")) text += " swim:color=\"" + esc(props.value("color").toString()) + "\"";
+        if (props.contains("link")) text += " swim:link=\"" + esc(props.value("link").toString()) + "\"";
         const QStringList labels = Types::labelsOf(props);
         if (!labels.isEmpty()) text += " swim:labels=\"" + esc(labels.join(", ")) + "\"";
         return text;

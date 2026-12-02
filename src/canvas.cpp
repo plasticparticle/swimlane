@@ -484,6 +484,14 @@ void Canvas::mouseReleaseEvent(QMouseEvent *event) {
 }
 
 void Canvas::mouseDoubleClickEvent(QMouseEvent *event) {
+    // Ctrl and a double click follow the link of a shape to its file.
+    if (m_doc && (event->modifiers() & Qt::ControlModifier)) {
+        const Node *n = m_doc->diagram().node(nodeAt(scene(event->position()), true));
+        if (n && !n->props.value("link").toString().isEmpty()) {
+            emit linkRequested(n->props.value("link").toString());
+            return;
+        }
+    }
     if (!m_doc || event->button() != Qt::LeftButton) return;
     const QString target = hit(scene(event->position()));
     if (target.isEmpty()) return;
@@ -543,9 +551,10 @@ QVariantMap Canvas::hoverDetails() const {
     const Node *n = m_doc->diagram().node(m_hover);
     const Edge *e = n ? nullptr : m_doc->diagram().edge(m_hover);
     const QVariantMap props = n ? n->props : e ? e->props : QVariantMap();
-    if (!Types::hasDetails(props))
+    const QString link = props.value("link").toString();
+    if (!Types::hasDetails(props) && link.isEmpty())
         return {};
-    return {{"notes", props.value("notes").toString().trimmed()}, {"data", props.value("data").toString().trimmed()},
+    return {{"link", link}, {"notes", props.value("notes").toString().trimmed()}, {"data", props.value("data").toString().trimmed()},
             {"labels", Types::labelsOf(props)}, {"x", m_cursor.x()}, {"y", m_cursor.y()}};
 }
 

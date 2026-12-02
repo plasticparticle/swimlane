@@ -34,6 +34,8 @@ QRectF nodeLabelRect(const Node &node);
 // Where the mark for stored notes sits.
 QPointF detailsMark(const Node &node);
 QPointF detailsMark(const Edge &edge);
+// Where the mark for a link to another file sits.
+QPointF linkMark(const Node &node);
 QRectF edgeLabelRect(const Edge &edge);
 QHash<QString, QRectF> edgeLabels(const Diagram &diagram);
 // Everything the drawing touches, labels included.

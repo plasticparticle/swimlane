@@ -1,5 +1,6 @@
 #include "document.h"
 
+#include "docs.h"
 #include "history.h"
 
 #include <QLineF>
@@ -471,6 +472,20 @@ bool Document::restoreVersion(const QString &id) {
 }
 
 bool Document::exportTo(const QString &path, bool dark) {
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (suffix == "html" || suffix == "htm" || suffix == "md") {
+        QString problem;
+        if (!Docs::write(m_diagram, path, &problem)) {
+            say(problem);
+            return false;
+        }
+        say(tr("Exported %1").arg(QFileInfo(path).fileName()));
+        return true;
+    }
+    return exportPicture(path, dark);
+}
+
+bool Document::exportPicture(const QString &path, bool dark) {
     QString error;
     if (!Render::exportFile(m_diagram, path, dark, QColor("#FFD60A"), &error)) {
         say(error);
@@ -560,6 +575,7 @@ QVariantMap Document::selected() const {
         info["sticker"] = n->props.value("sticker").toString();
         info["color"] = m_diagram.colorOf(n->props).isValid() ? n->props.value("color").toString() : QString();
         info["labels"] = Types::labelsOf(n->props);
+        info["link"] = n->props.value("link").toString();
         info["notes"] = n->props.value("notes").toString();
         info["data"] = n->props.value("data").toString();
         info["isEvent"] = Types::isEvent(n->type);

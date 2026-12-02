@@ -1,4 +1,8 @@
 #include "assistant.h"
+#include <QJsonArray>
+#include <QHash>
+#include <QSaveFile>
+#include "history.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -84,13 +88,115 @@ void Assistant::setProvider(const QString &provider) {
 
 void Assistant::append(const QString &role, const QString &text, const QString &note) {
     m_messages << QVariantMap{{"role", role}, {"text", text}, {"note", note}};
+    store();
     emit messagesChanged();
 }
 
 void Assistant::clear() {
     stop();
     m_messages.clear();
+    store();
     emit messagesChanged();
+}
+
+void Assistant::setProject(Project *project) {
+    m_project = project;
+    // Each project has its own conversation, which is there again next time.
+    connect(project, &Project::changed, this, &Assistant::restore);
+    restore();
+}
+
+QString Assistant::chatFile() const {
+    if (m_project && m_project->isOpen())
+        return m_project->path() + "/.swimlane/chat.json";
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/chat.json";
+}
+
+void Assistant::store() const {
+    const QString path = chatFile();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return;
+    file.write(QJsonDocument(QJsonArray::fromVariantList(m_messages.mid(std::max<qsizetype>(0, m_messages.size() - 200)))).toJson(QJsonDocument::Compact));
+    file.commit();
+}
+
+void Assistant::restore() {
+    if (busy())
+        return;
+    QFile file(chatFile());
+    m_messages = file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).array().toVariantList() : QVariantList();
+    emit messagesChanged();
+}
+
+QString Assistant::applyReply(const QJsonArray &ops) {
+    QJsonArray here;
+    QStringList order;
+    QHash<QString, QJsonArray> elsewhere;
+    QStringList lines;
+    const bool project = m_project && m_project->isOpen();
+    for (const auto &v : ops) {
+        const QJsonObject op = v.toObject();
+        const QString file = QDir::cleanPath(op.value("file").toString());
+        if (!op.contains("file") || (project && m_project->absolute(file) == m_doc->filePath())) {
+            here << op;
+            continue;
+        }
+        // Only inside the project, and never into its hidden folders.
+        if (!project || QDir::isAbsolutePath(file) || file.startsWith("..") || file.startsWith('.') || file.contains("/.")) {
+            lines << tr("%1: outside the project, left alone").arg(op.value("file").toString());
+            continue;
+        }
+        if (!elsewhere.contains(file)) order << file;
+        elsewhere[file] << op;
+    }
+    if (!here.isEmpty()) {
+        QStringList problems;
+        const int applied = m_doc->applyOps(here, &problems);
+        lines << (applied > 0 ? tr("%n change(s) applied · Ctrl+Z undoes them", "", applied) : tr("No changes could be applied"));
+        lines << problems;
+    }
+    for (const QString &file : order) {
+        const QString path = m_project->absolute(file), suffix = QFileInfo(file).suffix().toLower();
+        const QJsonArray list = elsewhere.value(file);
+        bool open = false;
+        for (const auto &tab : m_doc->tabs()) open |= tab.toMap().value("path").toString() == path;
+        if (open) {
+            lines << tr("%1 is open in another tab; bring it to the front and ask again").arg(file);
+            continue;
+        }
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        if (list.first().toObject().value("op") == "note") {
+            if (!Project::isNote(path)) { lines << tr("%1: notes are Markdown or text files").arg(file); continue; }
+            History::keep(path);
+            QSaveFile out(path);
+            const QByteArray text = list.last().toObject().value("text").toString().toUtf8();
+            if (out.open(QIODevice::WriteOnly) && out.write(text) == text.size() && out.commit()) {
+                History::keep(path);
+                lines << tr("%1 written · the earlier version is kept").arg(file);
+            } else {
+                lines << tr("Could not write %1.").arg(file);
+            }
+            continue;
+        }
+        if (!QStringList{"bpmn", "swim", "dmn", "cmmn"}.contains(suffix)) { lines << tr("%1: not a diagram file").arg(file); continue; }
+        Diagram d;
+        QString error;
+        if (QFileInfo::exists(path) && !Files::load(path, d, &error)) { lines << error; continue; }
+        if (d.name.isEmpty()) d.name = QFileInfo(path).completeBaseName();
+        const Ops::Result result = Ops::apply(d, list);
+        if (QFileInfo::exists(path)) History::keep(path);
+        if (result.applied == 0 || !Files::save(path, d, &error)) {
+            lines << (error.isEmpty() ? tr("%1: no changes could be applied").arg(file) : error);
+        } else {
+            History::keep(path);
+            lines << tr("%1: %n change(s) saved · the earlier version is kept", "", result.applied).arg(file);
+        }
+        lines << result.errors;
+    }
+    if (!order.isEmpty()) m_project->refresh();
+    return lines.join("\n");
 }
 
 void Assistant::stop() {
@@ -107,8 +213,12 @@ QString Assistant::systemPrompt(bool withProject) {
             "The list of its files, the text of its notes, and its other diagrams come with every message; treat "
             "them as background the user wants you to know and use. Your working directory is the project folder, "
             "and you have read-only file tools: use them to look at an image, a PDF, or a file that was cut or "
-            "left out, when the question needs it. You cannot write files or run commands, and you can only "
-            "change the diagram that is open, not the other files. ")
+            "left out, when the question needs it. You cannot run commands or write files yourself. Besides the "
+            "open diagram you can change or create other diagrams of the project: put \"file\":\"relative/path.bpmn\" "
+            "on each operation meant for that file (.bpmn, .dmn, .cmmn, or .swim; it is created if missing, and "
+            "saved at once with the earlier version kept). {\"op\":\"note\",\"file\":\"notes/name.md\",\"text\":\"...\"} "
+            "writes a Markdown note in full. Operations without \"file\" go to the open diagram. Say which files "
+            "you are changing. ")
         : QStringLiteral("You cannot run tools or read files. ");
     return QStringLiteral(
         "You are the assistant built into Swimlane, a desktop modeler for business process diagrams (BPMN 2.0, EPC, "
@@ -233,13 +343,6 @@ void Assistant::finished(int code, QProcess::ExitStatus status) {
     }
     QJsonArray ops;
     const QString shown = extractOps(reply, &ops);
-    QString note;
-    if (!ops.isEmpty()) {
-        QStringList problems;
-        const int applied = m_doc->applyOps(ops, &problems);
-        note = applied > 0 ? tr("%n change(s) applied · Ctrl+Z undoes them", "", applied) : tr("No changes could be applied");
-        if (!problems.isEmpty())
-            note += "\n" + problems.join("\n");
-    }
+    const QString note = ops.isEmpty() ? QString() : applyReply(ops);
     append("assistant", shown.isEmpty() ? tr("Done.") : shown, note);
 }

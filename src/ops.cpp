@@ -279,6 +279,8 @@ QString spec() {
         "and output in every rule, or \"expression\" for a literal expression. Every element and flow also takes \"labels\" (a list of short tags, "
         "e.g. [\"manual\",\"GDPR\"]) and \"color\" (the id or name of a colour in the palette, listed as \"colors\" "
         "with the diagram; null takes the colour off; a colour that is not in the palette has to be added first). "
+        "Any element takes \"link\": the path of another file of the project it "
+        "leads to (the diagram a call activity runs, the .dmn file behind a business rule task, a note). "
         "A bpmn:sticker is a sticky note placed on the diagram for the reader: its name is the text, "
         "\"sticker\" its colour (yellow, green, blue, pink, orange).\n"
         "Element types by group:%1\n").arg(types);

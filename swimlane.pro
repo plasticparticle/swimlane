@@ -9,6 +9,7 @@ HEADERS += \
     src/model.h \
     src/bpmnio.h \
     src/otherio.h \
+    src/docs.h \
     src/layout.h \
     src/router.h \
     src/renderer.h \
@@ -28,6 +29,7 @@ SOURCES += \
     src/model.cpp \
     src/bpmnio.cpp \
     src/otherio.cpp \
+    src/docs.cpp \
     src/layout.cpp \
     src/router.cpp \
     src/renderer.cpp \

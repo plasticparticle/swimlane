@@ -571,6 +571,16 @@ Style recolored(const Style &base, const QColor &own) {
     return s;
 }
 
+// The mark for "this leads to another file": a small arrow out of a box.
+void paintLinkMark(QPainter &p, const QPointF &c, const Style &s) {
+    p.setPen(QPen(s.background, 1.5));
+    p.setBrush(s.accent);
+    p.drawRoundedRect(QRectF(c.x() - 7.5, c.y() - 7.5, 15, 15), 3.5, 3.5);
+    p.setPen(QPen(s.accent.lightnessF() > 0.55 ? QColor("#1c1c1e") : QColor(Qt::white), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawLine(QPointF(c.x() - 3, c.y() + 3), QPointF(c.x() + 3, c.y() - 3));
+    p.drawPolyline(QPolygonF{QPointF(c.x() - 1, c.y() - 3), QPointF(c.x() + 3, c.y() - 3), QPointF(c.x() + 3, c.y() + 1)});
+}
+
 void paintNode(QPainter &p, const Diagram &d, const Node &n, const Style &base) {
     const QColor own = d.colorOf(n.props);
     const Style s = own.isValid() ? recolored(base, own) : base;
@@ -1043,6 +1053,11 @@ void paint(QPainter &p, const Diagram &d, const Style &s, const QSet<QString> *h
             dim(n.id);
             paintBadge(p, detailsMark(n), s);
         }
+    for (const auto &n : d.nodes)
+        if (!n.hidden() && !n.props.value("link").toString().isEmpty()) {
+            dim(n.id);
+            paintLinkMark(p, linkMark(n), s);
+        }
     for (const auto &e : d.edges) {
         const Node *src = d.node(e.source), *dst = d.node(e.target);
         if (src && dst && !src->hidden() && !dst->hidden() && e.points.size() >= 2 && Types::hasDetails(e.props)) {
@@ -1059,6 +1074,12 @@ QPointF detailsMark(const Node &n) {
     if (Types::isContainer(n.type))
         return n.rect.topLeft() + QPointF(15, 14);
     return QPointF(n.rect.right() - 1, n.rect.top() + 1);
+}
+
+QPointF linkMark(const Node &n) {
+    if (Types::isContainer(n.type))
+        return n.rect.topLeft() + QPointF(15, 34);
+    return QPointF(n.rect.right() - 1, n.rect.bottom() - 1);
 }
 
 QPointF detailsMark(const Edge &e) {

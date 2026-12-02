@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import QtQml.Models
 
 // What is selected, and what can be changed about it. With nothing
 // selected it describes the diagram and lists what a reviewer would flag.
@@ -10,6 +11,7 @@ Item {
     id: root
     signal reveal(string id)
     signal openTable(string id)
+    signal followLink(string link)
 
     readonly property var sel: doc.selected
     property string boundId: ""
@@ -514,6 +516,49 @@ Item {
                 Caption { text: qsTr("Colour"); topPadding: 14 }
                 Swatches {}
                 PaletteEditor { visible: root.editingColors }
+
+                Caption { text: qsTr("Leads to"); topPadding: 14; visible: root.sel.kind === "node" }
+                RowLayout {
+                    visible: root.sel.kind === "node"
+                    Layout.fillWidth: true
+                    spacing: 4
+                    TextField {
+                        id: linkField
+                        Layout.fillWidth: true
+                        Material.roundedScale: theme.radius
+                        placeholderText: qsTr("A file of the project")
+                        font.pixelSize: 13
+                        text: root.sel.link || ""
+                        onEditingFinished: if (root.boundId !== "" && text !== (root.sel.link || "")) doc.setProp(root.boundId, "link", text.trim())
+                    }
+                    BarButton {
+                        text: "▾"
+                        tip: qsTr("Choose a file of the project")
+                        visible: project.open
+                        onClicked: linkMenu.popup(this, 0, height)
+                        Menu {
+                            id: linkMenu
+                            Material.roundedScale: theme.radius
+                            width: 280
+                            Instantiator {
+                                model: project.open ? project.files.filter(f => !f.folder && project.absolute(f.path) !== doc.filePath).slice(0, 40) : []
+                                delegate: MenuItem {
+                                    required property var modelData
+                                    text: modelData.path
+                                    onTriggered: doc.setProp(root.sel.id, "link", modelData.path)
+                                }
+                                onObjectAdded: (index, object) => linkMenu.insertItem(index, object)
+                                onObjectRemoved: (index, object) => linkMenu.removeItem(object)
+                            }
+                        }
+                    }
+                    BarButton {
+                        text: qsTr("Open")
+                        enabled: (root.sel.link || "") !== ""
+                        tip: qsTr("Open what this element leads to (Ctrl + double-click on the shape)")
+                        onClicked: root.followLink(root.sel.link)
+                    }
+                }
 
                 Caption { text: qsTr("Labels"); topPadding: 14 }
                 Flow {

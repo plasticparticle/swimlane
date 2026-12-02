@@ -23,7 +23,11 @@ public:
     explicit Assistant(Document *document, QObject *parent = nullptr);
     // With a project, the assistant also gets its notes and other diagrams,
     // and may read (never write) the files in its folder.
-    void setProject(Project *project) { m_project = project; }
+    void setProject(Project *project);
+    // Applies the operations of a reply: those without a file to the open
+    // diagram, the others to the project file they name. Returns what to
+    // tell the user about it.
+    QString applyReply(const QJsonArray &ops);
     ~Assistant() override;
 
     QVariantList messages() const { return m_messages; }
@@ -52,6 +56,9 @@ signals:
 private:
     void append(const QString &role, const QString &text, const QString &note = {});
     void finished(int code, QProcess::ExitStatus status);
+    QString chatFile() const;
+    void store() const;
+    void restore();
     QString executable(const QString &provider) const;
 
     Document *m_doc;

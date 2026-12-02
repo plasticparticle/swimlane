@@ -85,6 +85,7 @@ public:
     Q_INVOKABLE bool save();
     Q_INVOKABLE bool saveAs(const QString &path);
     Q_INVOKABLE bool exportTo(const QString &path, bool dark);
+    bool exportPicture(const QString &path, bool dark);
     Q_INVOKABLE QString suggestedName(const QString &suffix) const;
     Q_INVOKABLE QString folder() const;
     Q_INVOKABLE bool needsNativeFormat() const { return m_diagram.hasNonBpmn(); }

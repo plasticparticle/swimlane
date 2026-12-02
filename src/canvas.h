@@ -68,6 +68,7 @@ signals:
     void searchChanged();
     void hitsChanged();
     void editRequested(const QString &id);
+    void linkRequested(const QString &link);
 
 protected:
     void mousePressEvent(QMouseEvent *event) override;
