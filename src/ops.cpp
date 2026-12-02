@@ -326,13 +326,29 @@ bool load(const QString &path, Diagram &diagram, QString *error) {
         diagram.name = QFileInfo(path).completeBaseName();
     // In a project the project's palette counts, not the copy in the file.
     // Colours that came in from another tool join it, though.
-    QVariantList shared, own = diagram.meta.value("colors").toList();
-    const bool project = Palette::read(Palette::home(path), &shared);
+    // A colour the file uses and the project does not know joins it too:
+    // the file was coloured elsewhere (a command, another copy of the
+    // project). Only a colour that was deleted from the project stays gone.
+    QVariantList shared, removed, own = diagram.meta.value("colors").toList();
+    const bool project = Palette::read(Palette::home(path), &shared, &removed);
+    QSet<QString> used;
+    for (const auto &n : diagram.nodes) used << n.props.value("color").toString();
+    for (const auto &e : diagram.edges) used << e.props.value("color").toString();
+    auto among = [](const QVariantList &list, const QVariantMap &entry) {
+        for (const auto &v : list)
+            if (v.toMap().value("id") == entry.value("id")
+                && QColor(v.toMap().value("color").toString()) == QColor(entry.value("color").toString()))
+                return true;
+        return false;
+    };
     QHash<QString, QString> renamed;
     for (auto &v : own) {
         QVariantMap entry = v.toMap();
-        if (!entry.take("imported").toBool()) { v = entry; continue; }
+        const bool foreign = entry.take("imported").toBool();
+        const bool stray = project && used.contains(entry.value("id").toString())
+                           && !among(shared, entry) && !among(removed, entry);
         v = entry;
+        if (!foreign && !stray) continue;
         if (!project) continue;
         QString id;
         for (const auto &s : shared)

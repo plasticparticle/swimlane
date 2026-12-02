@@ -63,6 +63,8 @@ public:
     Q_INVOKABLE void refreshVersions() { emit versionsChanged(); }
     // Called when a project is opened or closed around the open diagram.
     void projectChanged();
+    // A file of the project got another name: the tabs showing it follow.
+    void fileRenamed(const QString &from, const QString &to);
 
     // Several diagrams can be open at once, one of them in front. The
     // others keep their state, undo history included.

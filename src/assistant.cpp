@@ -190,6 +190,7 @@ QString Assistant::applyReply(const QJsonArray &ops) {
         if (result.applied == 0 || !Files::save(path, d, &error)) {
             lines << (error.isEmpty() ? tr("%1: no changes could be applied").arg(file) : error);
         } else {
+            if (d.meta.contains("colors")) Palette::adopt(path, d.colors());
             History::keep(path);
             lines << tr("%1: %n change(s) saved · the earlier version is kept", "", result.applied).arg(file);
         }
@@ -217,8 +218,11 @@ QString Assistant::systemPrompt(bool withProject) {
             "open diagram you can change or create other diagrams of the project: put \"file\":\"relative/path.bpmn\" "
             "on each operation meant for that file (.bpmn, .dmn, .cmmn, or .swim; it is created if missing, and "
             "saved at once with the earlier version kept). {\"op\":\"note\",\"file\":\"notes/name.md\",\"text\":\"...\"} "
-            "writes a Markdown note in full. Operations without \"file\" go to the open diagram. Say which files "
-            "you are changing. ")
+            "writes a Markdown note in full. Operations without \"file\" go to the open diagram. A decision model "
+            "(DMN) or a case model (CMMN) is a diagram of its own: when asked for one, create it as a new .dmn or "
+            ".cmmn file of the project, never as shapes inside a BPMN diagram, and set the prop \"link\" of the "
+            "element it belongs to (a business rule task, a call activity) to that file. The same goes for any "
+            "further process: a new diagram is a new file. Say which files you are changing. ")
         : QStringLiteral("You cannot run tools or read files. ");
     return QStringLiteral(
         "You are the assistant built into Swimlane, a desktop modeler for business process diagrams (BPMN 2.0, EPC, "

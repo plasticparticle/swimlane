@@ -30,7 +30,11 @@ namespace Palette {
 // file is in it (or not saved yet), else the nearest folder above the file
 // that already has a palette. Empty for a loose file.
 QString home(const QString &file);
-bool read(const QString &folder, QVariantList *colors);
+bool read(const QString &folder, QVariantList *colors, QVariantList *removed = nullptr);
 bool write(const QString &folder, const QVariantList &colors);
+// After a diagram was changed and saved without a window (a command, the
+// assistant writing another file): its palette becomes the project's, so
+// the colours it gained are still there when the window opens it.
+bool adopt(const QString &file, const QVariantList &colors);
 
 }

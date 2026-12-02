@@ -57,7 +57,14 @@ public:
     Q_INVOKABLE int addUrls(const QList<QUrl> &urls);
     // Creates an empty Markdown note and returns its path in the project.
     Q_INVOKABLE QString newNote(const QString &title);
+    // A new diagram as a file of the project right away: kind is "bpmn",
+    // "dmn", or "cmmn". Returns its full path, or nothing.
+    Q_INVOKABLE QString newDiagram(const QString &title, const QString &kind);
     Q_INVOKABLE bool trash(const QString &relative);
+    // Gives a file another name in its folder; the ending stays unless the
+    // new name brings one. Its earlier versions move along. Returns the new
+    // path within the project, or nothing when it could not be done.
+    Q_INVOKABLE QString rename(const QString &relative, const QString &name);
     // Opens with whatever the desktop uses for that kind of file.
     Q_INVOKABLE bool openExternally(const QString &relative) const;
     Q_INVOKABLE bool showFolder() const;
@@ -83,6 +90,7 @@ signals:
     void filesChanged();
     void recentChanged();
     void message(const QString &text);
+    void renamed(const QString &from, const QString &to);
 
 private:
     struct Entry {

@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStringDecoder>
@@ -296,6 +297,41 @@ QString Project::newNote(const QString &title) {
     return name;
 }
 
+QString Project::newDiagram(const QString &title, const QString &kind) {
+    QString base = title.trimmed();
+    base.replace('/', '-');
+    const QString suffix = kind == "dmn" || kind == "cmmn" ? kind : QString("bpmn");
+    if (base.endsWith("." + suffix, Qt::CaseInsensitive))
+        base.chop(suffix.size() + 1);
+    if (m_path.isEmpty() || base.isEmpty() || base.startsWith('.'))
+        return {};
+    QString name = base + "." + suffix;
+    for (int i = 2; QFileInfo::exists(m_path + "/" + name); ++i)
+        name = base + " " + QString::number(i) + "." + suffix;
+    // A decision or case file needs its first shape to be one: an empty
+    // file says nothing about which notation it is.
+    Diagram diagram;
+    diagram.name = QFileInfo(name).completeBaseName();
+    QJsonArray first;
+    if (suffix == "dmn")
+        first << QJsonObject{{"op", "add"}, {"id", "Decision_1"}, {"type", "dmn:decision"}, {"name", base}};
+    else if (suffix == "cmmn")
+        first << QJsonObject{{"op", "add"}, {"id", "Case_1"}, {"type", "cmmn:casePlan"}, {"name", base}};
+    if (!first.isEmpty())
+        Ops::apply(diagram, first);
+    QVariantList shared;
+    if (Palette::read(m_path, &shared))
+        diagram.setColors(shared);
+    QString error;
+    const QString path = m_path + "/" + name;
+    if (!Files::save(path, diagram, &error)) {
+        emit message(tr("Could not create %1: %2").arg(name, error));
+        return {};
+    }
+    refresh();
+    return path;
+}
+
 bool Project::trash(const QString &relative) {
     const QString path = absolute(relative);
     if (!contains(path) || !QFile::moveToTrash(path)) {
@@ -305,6 +341,44 @@ bool Project::trash(const QString &relative) {
     refresh();
     emit message(tr("Moved %1 to the trash").arg(relative));
     return true;
+}
+
+QString Project::rename(const QString &relative, const QString &name) {
+    const QString from = absolute(relative);
+    const QFileInfo old(from);
+    QString wanted = name.trimmed();
+    if (!contains(from) || !old.isFile() || wanted.isEmpty())
+        return {};
+    if (wanted.contains('/') || wanted.startsWith('.')) {
+        emit message(tr("A file name cannot contain a slash or start with a dot."));
+        return {};
+    }
+    // "claims" for claim.bpmn means claims.bpmn: a diagram that loses its
+    // ending would no longer be read as one.
+    if (QFileInfo(wanted).suffix().isEmpty() && !old.suffix().isEmpty())
+        wanted += "." + old.suffix();
+    const QString to = old.absolutePath() + "/" + wanted;
+    if (to == from)
+        return relative;
+    // Another spelling of the same name is the same file on some disks.
+    if (QFileInfo::exists(to) && QFileInfo(to) != old) {
+        emit message(tr("There is already a file called %1.").arg(wanted));
+        return {};
+    }
+    const QString versionsFrom = History::folderFor(from);
+    if (!QFile::rename(from, to)) {
+        emit message(tr("Could not rename %1.").arg(old.fileName()));
+        return {};
+    }
+    const QString versionsTo = History::folderFor(to);
+    if (QFileInfo::exists(versionsFrom) && !QFileInfo::exists(versionsTo)) {
+        QDir().mkpath(QFileInfo(versionsTo).absolutePath());
+        QDir().rename(versionsFrom, versionsTo);
+    }
+    emit renamed(from, to);
+    refresh();
+    emit message(tr("%1 is now called %2").arg(old.fileName(), wanted));
+    return this->relative(to);
 }
 
 bool Project::openExternally(const QString &relative) const {

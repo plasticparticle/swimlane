@@ -1,3 +1,5 @@
+#include <QColor>
+#include <QJsonObject>
 #include "history.h"
 
 #include <QCryptographicHash>
@@ -103,27 +105,60 @@ QString home(const QString &file) {
     return {};
 }
 
-bool read(const QString &folder, QVariantList *colors) {
+bool read(const QString &folder, QVariantList *colors, QVariantList *removed) {
     if (folder.isEmpty())
         return false;
     QFile file(fileIn(folder));
     if (!file.open(QIODevice::ReadOnly))
         return false;
+    // Early files are a bare list of colours; later ones also remember
+    // which colours were deleted.
     const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    if (!doc.isArray())
+    if (!doc.isArray() && !doc.object().value("colors").isArray())
         return false;
-    if (colors) *colors = doc.array().toVariantList();
+    if (colors) *colors = (doc.isArray() ? doc.array() : doc.object().value("colors").toArray()).toVariantList();
+    if (removed) *removed = doc.object().value("removed").toArray().toVariantList();
     return true;
+}
+
+static bool same(const QVariant &a, const QVariant &b) {
+    return a.toMap().value("id") == b.toMap().value("id")
+        && QColor(a.toMap().value("color").toString()) == QColor(b.toMap().value("color").toString());
 }
 
 bool write(const QString &folder, const QVariantList &colors) {
     if (folder.isEmpty() || !QDir(folder).mkpath(".swimlane"))
         return false;
+    // A colour that leaves the palette is remembered as deleted. A diagram
+    // that was closed at the time still names it in its own copy, and must
+    // not bring it back when it is opened.
+    QVariantList before, removed;
+    read(folder, &before, &removed);
+    auto has = [](const QVariantList &list, const QVariant &entry) {
+        for (const auto &v : list) if (same(v, entry)) return true;
+        return false;
+    };
+    for (const auto &old : before)
+        if (!has(colors, old) && !has(removed, old))
+            removed << QVariantMap{{"id", old.toMap().value("id")}, {"color", old.toMap().value("color")}};
+    QVariantList still;
+    for (const auto &gone : removed)
+        if (!has(colors, gone)) still << gone;
+    while (still.size() > 200) still.removeFirst();
     QSaveFile file(fileIn(folder));
     if (!file.open(QIODevice::WriteOnly))
         return false;
-    file.write(QJsonDocument(QJsonArray::fromVariantList(colors)).toJson());
+    file.write(QJsonDocument(QJsonObject{{"colors", QJsonArray::fromVariantList(colors)},
+                                         {"removed", QJsonArray::fromVariantList(still)}}).toJson());
     return file.commit();
+}
+
+bool adopt(const QString &file, const QVariantList &colors) {
+    const QString folder = home(file);
+    QVariantList shared;
+    if (folder.isEmpty() || (read(folder, &shared) && shared == colors))
+        return false;
+    return write(folder, colors);
 }
 
 }

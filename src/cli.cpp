@@ -256,6 +256,8 @@ int run(const QStringList &arguments) {
         const QString target = output.isEmpty() ? path : output;
         if (result.applied > 0 && !Files::save(target, d, &error))
             return fail(error, json);
+        if (result.applied > 0 && d.meta.contains("colors"))
+            Palette::adopt(target, d.colors());
         if (json) {
             out() << QJsonDocument(QJsonObject{{"ok", result.errors.isEmpty()}, {"applied", result.applied}, {"file", target},
                                                {"errors", QJsonArray::fromStringList(result.errors)}}).toJson(QJsonDocument::Compact) << "\n";

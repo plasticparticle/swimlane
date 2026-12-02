@@ -124,10 +124,15 @@ one, and the Project panel on the left (`F`) lists what is in it.
 - **Everything else** (Markdown notes, images, PDFs, the inevitable
   spreadsheet) opens in whatever app your desktop uses for it. Swimlane has
   no ambition to become a PDF viewer.
-- **+** adds a new diagram, a new Markdown note, or copies files in. You can
-  also drop files onto the panel. A file with the same name is never
-  replaced; the copy gets a number.
-- Right-click a file to move it to the trash.
+- **+** adds a new process (BPMN), decision model (DMN), case model (CMMN),
+  or Markdown note, or copies files in. A new diagram asks for a name and is
+  a file of the project from the first second, not a tab that hopes to be
+  saved one day. You can also drop files onto the panel. A file with the
+  same name is never replaced; the copy gets a number.
+- Right-click a file to rename it or move it to the trash. Renaming keeps
+  the ending unless you type another, takes the earlier versions along, and
+  an open tab simply follows. Links from other diagrams to the old name do
+  not follow; nobody is perfect.
 
 Swimlane reopens the last project when it starts without a file. Hidden
 folders and tooling folders such as `node_modules` are left out of the list,

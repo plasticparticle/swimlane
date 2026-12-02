@@ -169,9 +169,28 @@ void Document::followPalette() {
 }
 
 QString Document::titleOf(const Diagram &diagram, const QString &path) {
-    if (!diagram.name.isEmpty())
-        return diagram.name;
-    return path.isEmpty() ? tr("Untitled") : QFileInfo(path).completeBaseName();
+    // A saved diagram goes by its file's name, which is what the project
+    // lists and what renaming the file changes.
+    if (!path.isEmpty())
+        return QFileInfo(path).completeBaseName();
+    return diagram.name.isEmpty() ? tr("Untitled") : diagram.name;
+}
+
+void Document::fileRenamed(const QString &from, const QString &to) {
+    // The name inside the diagram follows too when it was the file's.
+    auto follow = [&](QString &path, Diagram &diagram) {
+        if (path != from) return false;
+        if (diagram.name == QFileInfo(from).completeBaseName())
+            diagram.name = QFileInfo(to).completeBaseName();
+        path = to;
+        return true;
+    };
+    bool any = follow(m_path, m_diagram);
+    for (auto &tab : m_tabs) any = follow(tab.path, tab.diagram) || any;
+    if (!any) return;
+    emit changed();
+    emit tabsChanged();
+    emit versionsChanged();
 }
 
 QString Document::title() const { return titleOf(m_diagram, m_path); }

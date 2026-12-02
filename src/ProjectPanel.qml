@@ -18,7 +18,13 @@ Rectangle {
 
     readonly property var glyphs: ({ diagram: "◇", text: "≡", image: "▣", folder: "▾", other: "·" })
 
-    function startNote() {
+    // The file whose name is being typed over, by its path in the project.
+    property string renaming: ""
+
+    // What the name being typed is for: "note", or a kind of diagram.
+    property string creating: "note"
+    function startNote(kind) {
+        creating = kind || "note"
         noteRow.visible = true
         noteName.text = ""
         noteName.forceActiveFocus()
@@ -26,6 +32,11 @@ Rectangle {
     function finishNote(create) {
         noteRow.visible = false
         if (!create || noteName.text.trim() === "") return
+        if (creating !== "note") {
+            const made = project.newDiagram(noteName.text, creating)
+            if (made !== "") root.openDiagram(made)
+            return
+        }
         const path = project.newNote(noteName.text)
         if (path !== "") project.openExternally(path)
     }
@@ -128,7 +139,10 @@ Rectangle {
                 Menu {
                     id: addMenu
                     Material.roundedScale: theme.radius
-                    MenuItem { text: qsTr("New diagram"); onTriggered: root.newDiagram() }
+                    MenuItem { text: qsTr("New process (BPMN)…"); onTriggered: root.startNote("bpmn") }
+                    MenuItem { text: qsTr("New decision model (DMN)…"); onTriggered: root.startNote("dmn") }
+                    MenuItem { text: qsTr("New case model (CMMN)…"); onTriggered: root.startNote("cmmn") }
+                    MenuItem { text: qsTr("New blank diagram"); onTriggered: root.newDiagram() }
                     MenuItem { text: qsTr("New note…"); onTriggered: root.startNote() }
                     MenuItem { text: qsTr("Add files…"); onTriggered: root.pickFiles() }
                 }
@@ -156,7 +170,7 @@ Rectangle {
                 id: noteName
                 Layout.fillWidth: true
                 Material.roundedScale: theme.radius
-                placeholderText: qsTr("Name of the note")
+                placeholderText: root.creating === "note" ? qsTr("Name of the note") : qsTr("Name of the diagram")
                 font.pixelSize: 13
                 onAccepted: root.finishNote(true)
                 Keys.onEscapePressed: root.finishNote(false)
@@ -203,6 +217,7 @@ Rectangle {
                     }
                     Text {
                         width: parent.width - 20
+                        visible: !renameField.visible
                         text: row.modelData.name
                         color: row.current ? ui.accentText : row.modelData.folder ? ui.muted : ui.soft
                         font.pixelSize: 13
@@ -213,6 +228,7 @@ Rectangle {
                     id: rowArea
                     anchors.fill: parent
                     hoverEnabled: true
+                    enabled: !renameField.visible
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     onClicked: (mouse) => {
                         if (row.modelData.folder) return
@@ -228,7 +244,45 @@ Rectangle {
                         }
                     }
                 }
-                ToolTip.visible: rowArea.containsMouse && !row.modelData.folder
+                // Typed over in place. Enter renames, Escape or clicking
+                // elsewhere leaves the name alone.
+                TextInput {
+                    id: renameField
+                    visible: root.renaming !== "" && root.renaming === row.modelData.path
+                    x: 26 + row.modelData.depth * 14
+                    width: parent.width - x - 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: ui.text
+                    selectionColor: Qt.alpha(theme.accent, 0.45)
+                    selectedTextColor: ui.text
+                    font.pixelSize: 13
+                    clip: true
+                    selectByMouse: true
+                    onVisibleChanged: {
+                        if (!visible) return
+                        text = row.modelData.name
+                        forceActiveFocus()
+                        // The ending is rarely what is being changed.
+                        const dot = text.lastIndexOf(".")
+                        select(0, dot > 0 ? dot : text.length)
+                    }
+                    onAccepted: {
+                        const path = root.renaming
+                        root.renaming = ""
+                        project.rename(path, text)
+                    }
+                    Keys.onEscapePressed: root.renaming = ""
+                    onActiveFocusChanged: if (!activeFocus && visible) root.renaming = ""
+                    Rectangle {
+                        z: -1
+                        anchors.fill: parent
+                        anchors.margins: -4
+                        radius: Math.min(4, theme.radius)
+                        color: ui.field
+                        border.color: theme.accent
+                    }
+                }
+                ToolTip.visible: rowArea.containsMouse && !row.modelData.folder && !renameField.visible
                 ToolTip.delay: 600
                 ToolTip.text: row.modelData.kind === "diagram"
                     ? qsTr("%1 · opens here").arg(row.modelData.size)
@@ -264,6 +318,7 @@ Rectangle {
             height: visible ? implicitHeight : 0
             onTriggered: { noteVersions.path = rowMenu.path; noteVersions.list = rowMenu.versions; noteVersions.popup() }
         }
+        MenuItem { text: qsTr("Rename…"); onTriggered: root.renaming = rowMenu.path }
         MenuItem { text: qsTr("Move to the trash"); onTriggered: project.trash(rowMenu.path) }
     }
     // The kept states of a note; picking one puts it back into the file.

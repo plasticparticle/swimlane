@@ -801,6 +801,98 @@ private slots:
     // No test inherits the project another one opened.
     void init() { History::setProject({}); }
 
+    void newDiagramsBecomeFilesOfTheProject()
+    {
+        QTemporaryDir dir;
+        Project project(false);
+        QVERIFY(project.openFolder(dir.path()));
+        const QString process = project.newDiagram("Orders", "bpmn");
+        const QString decision = project.newDiagram("Discount", "dmn");
+        const QString caseModel = project.newDiagram("Complaint", "cmmn");
+        QCOMPARE(process, dir.path() + "/Orders.bpmn");
+        QCOMPARE(decision, dir.path() + "/Discount.dmn");
+        QCOMPARE(caseModel, dir.path() + "/Complaint.cmmn");
+        // A second one of the same name does not replace the first.
+        QCOMPARE(project.newDiagram("Discount", "dmn"), dir.path() + "/Discount 2.dmn");
+        QCOMPARE(project.fileCount(), 4);
+
+        // Each opens as its notation and saves back into its own file.
+        Document doc;
+        QVERIFY(doc.open(decision));
+        QCOMPARE(doc.notation(), QString("dmn"));
+        QVERIFY(doc.canSaveInPlace());
+        QVERIFY(doc.open(caseModel));
+        QCOMPARE(doc.notation(), QString("cmmn"));
+        QVERIFY(doc.canSaveInPlace());
+        QVERIFY(doc.open(process));
+        QVERIFY(doc.canSaveInPlace());
+    }
+
+    void renamingAFileTakesItsTabAndVersionsAlong()
+    {
+        QTemporaryDir dir;
+        write(dir.path() + "/a.bpmn", kBare);
+        write(dir.path() + "/b.bpmn", kBare);
+        Project project(false);
+        QVERIFY(project.openFolder(dir.path()));
+        Document doc;
+        QObject::connect(&project, &Project::renamed, &doc, &Document::fileRenamed);
+        QVERIFY(doc.open(dir.path() + "/a.bpmn"));
+        doc.addColor("Risky", "#aa00cc");
+        QVERIFY(doc.save());
+        const int kept = doc.versions().size();
+        QVERIFY(kept > 0);
+
+        // Without an ending the old one stays.
+        QCOMPARE(project.rename("a.bpmn", "orders"), QString("orders.bpmn"));
+        QVERIFY(!QFile::exists(dir.path() + "/a.bpmn"));
+        QCOMPARE(doc.filePath(), dir.path() + "/orders.bpmn");
+        QCOMPARE(doc.title(), QString("orders"));
+        QCOMPARE(doc.versions().size(), kept);
+        QVERIFY(doc.save());
+        QVERIFY(QFile::exists(dir.path() + "/orders.bpmn"));
+
+        // Never over another file, out of the folder, or into hiding.
+        QCOMPARE(project.rename("orders.bpmn", "b.bpmn"), QString());
+        QCOMPARE(project.rename("orders.bpmn", "../out.bpmn"), QString());
+        QCOMPARE(project.rename("orders.bpmn", ".hidden.bpmn"), QString());
+        QVERIFY(QFile::exists(dir.path() + "/orders.bpmn"));
+        QVERIFY(QFile::exists(dir.path() + "/b.bpmn"));
+    }
+
+    void coloursGivenOutsideTheWindowSurviveOpening()
+    {
+        // A command or the assistant colours a file of a project while the
+        // project's palette knows nothing of that colour.
+        QTemporaryDir dir;
+        write(dir.path() + "/a.bpmn", kBare);
+        write(dir.path() + "/b.bpmn", kBare);
+        Project project(false);
+        QVERIFY(project.openFolder(dir.path()));
+        Document doc;
+        QVERIFY(doc.open(dir.path() + "/a.bpmn"));
+        doc.addColor("Risky", "#aa00cc");
+        QVERIFY(doc.save());
+
+        Diagram d;
+        QString error;
+        QVERIFY(Files::load(dir.path() + "/b.bpmn", d, &error));
+        QString taskId;
+        for (const auto &n : d.nodes)
+            if (Types::isActivity(n.type)) { taskId = n.id; break; }
+        const QJsonArray ops{QJsonObject{{"op", "color"}, {"name", "Hot"}, {"value", "#ff5500"}},
+                             QJsonObject{{"op", "set"}, {"id", taskId}, {"props", QJsonObject{{"color", "Hot"}}}}};
+        QCOMPARE(Ops::apply(d, ops).applied, 2);
+        QVERIFY(Files::save(dir.path() + "/b.bpmn", d, &error));
+
+        QVERIFY(doc.open(dir.path() + "/b.bpmn"));
+        QCOMPARE(doc.diagram().colorOf(doc.diagram().node(taskId)->props), QColor("#ff5500"));
+        QCOMPARE(doc.diagram().colorName(doc.diagram().node(taskId)->props), QString("Hot"));
+        QVariantList shared;
+        QVERIFY(Palette::read(dir.path(), &shared));
+        QCOMPARE(shared.size(), 9);
+    }
+
     void aProjectSharesOnePaletteAmongItsDiagrams()
     {
         QTemporaryDir dir;
