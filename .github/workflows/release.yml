@@ -1,0 +1,42 @@
+name: Release package
+
+# A published release gets the Arch package attached, built here from the
+# tagged source rather than on somebody's own machine.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: archlinux:latest
+    permissions:
+      contents: write   # to attach the package to the release
+    steps:
+      - name: Install Qt, the compiler, and the packaging tools
+        run: pacman -Syu --noconfirm --needed base-devel git github-cli qt6-base qt6-declarative qt6-svg qt6-wayland xdg-desktop-portal ttf-dejavu
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Test
+        run: bin/test
+      - name: Build the package
+        # makepkg refuses to run as root, so a plain user does the work.
+        run: |
+          useradd -m builder
+          chown -R builder .
+          cd pkgbuild
+          sudo -u builder env PACKAGER="Swimlane release workflow" makepkg -f --nodeps
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          git config --global --add safe.directory "$PWD"
+          cd pkgbuild
+          sha256sum swimlane-[0-9]*.pkg.tar.zst > SHA256SUMS
+          gh release upload "$TAG" swimlane-[0-9]*.pkg.tar.zst SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber

@@ -53,6 +53,14 @@ bin/install
 asks for your password, as is tradition). Swimlane then shows up in the app
 launcher, and `.bpmn` files open with it.
 
+Or skip the compiling: every
+[release](https://github.com/plasticparticle/swimlane/releases) carries a
+ready-made package, built by GitHub from the tagged source.
+
+```sh
+sudo pacman -U swimlane-*.pkg.tar.zst
+```
+
 On other distributions, install Qt 6 (base, declarative, svg, wayland), a C++
 compiler, and `make`, then:
 
