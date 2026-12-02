@@ -6,6 +6,8 @@
 #include <cmath>
 
 #include "renderer.h"
+
+#include <QQuickWindow>
 #include "router.h"
 
 namespace {
@@ -183,6 +185,72 @@ void Canvas::reveal(const QString &id) {
     refresh();
 }
 
+bool Canvas::cropped() const {
+    if (!m_doc || m_doc->empty())
+        return false;
+    return !visibleScene().adjusted(-1, -1, 1, 1).contains(m_doc->diagram().bounds());
+}
+
+void Canvas::centerOn(double x, double y) {
+    m_fitMode = 0;
+    m_offset = QPointF(width() / 2, height() / 2) - QPointF(x, y) * m_zoom;
+    emit viewChanged();
+    refresh();
+}
+
+MiniMap::MiniMap(QQuickItem *parent) : QQuickPaintedItem(parent) {
+    setAcceptedMouseButtons(Qt::LeftButton);
+    setAntialiasing(true);
+}
+
+void MiniMap::setDocument(Document *document) {
+    if (m_doc) m_doc->disconnect(this);
+    m_doc = document;
+    if (m_doc) connect(m_doc, &Document::changed, this, [this] { update(); });
+    emit changed();
+    update();
+}
+
+void MiniMap::paint(QPainter *p) {
+    if (!m_doc || width() < 4 || height() < 4)
+        return;
+    const Style style = m_dark ? Style::darkStyle(m_accent) : Style::lightStyle(m_accent);
+    const QRectF all = Render::contentBounds(m_doc->diagram()).united(m_view).adjusted(-20, -20, 20, 20);
+    // The picture is drawn once per change, not once per move of the view.
+    const qreal ratio = window() ? window()->effectiveDevicePixelRatio() : 1.0;
+    const QSize pixels = (size() * ratio).toSize();
+    if (m_revision != m_doc->revision() || m_shown != all || m_picture.size() != pixels) {
+        m_revision = m_doc->revision();
+        m_shown = all;
+        m_scale = std::min(width() / all.width(), height() / all.height());
+        m_origin = QPointF((width() - all.width() * m_scale) / 2, (height() - all.height() * m_scale) / 2);
+        m_picture = QImage(pixels, QImage::Format_ARGB32_Premultiplied);
+        m_picture.setDevicePixelRatio(ratio);
+        m_picture.fill(style.background);
+        QPainter q(&m_picture);
+        q.translate(m_origin);
+        q.scale(m_scale, m_scale);
+        q.translate(-all.topLeft());
+        Render::paint(q, m_doc->diagram(), style);
+    }
+    p->drawImage(QPointF(0, 0), m_picture);
+    const QRectF frame((m_view.topLeft() - all.topLeft()) * m_scale + m_origin, m_view.size() * m_scale);
+    QColor fill = m_accent;
+    fill.setAlphaF(0.14);
+    p->setPen(QPen(m_dark ? m_accent : m_accent.darker(130), 1.5));
+    p->setBrush(fill);
+    p->drawRect(frame.intersected(QRectF(0.75, 0.75, width() - 1.5, height() - 1.5)));
+}
+
+void MiniMap::go(const QPointF &at) {
+    if (m_scale <= 0) return;
+    const QPointF scene = (at - m_origin) / m_scale + m_shown.topLeft();
+    emit moved(scene.x(), scene.y());
+}
+
+void MiniMap::mousePressEvent(QMouseEvent *event) { go(event->position()); }
+void MiniMap::mouseMoveEvent(QMouseEvent *event) { go(event->position()); }
+
 void Canvas::startConnect() {
     if (!m_doc || m_doc->selection().size() != 1 || !m_doc->diagram().node(m_doc->selection().first()))
         return;
@@ -329,12 +397,16 @@ const Node *Canvas::selectedLane() const {
     if (!m_doc || m_doc->selection().size() != 1)
         return nullptr;
     const Node *n = m_doc->diagram().node(m_doc->selection().first());
-    return n && n->type == "bpmn:lane" && !n->hidden() && n->props.value("horizontal", true).toBool() ? n : nullptr;
+    return n && n->type == "bpmn:lane" && !n->hidden() ? n : nullptr;
 }
 
 bool Canvas::laneHandleAt(const QPointF &p) const {
     const Node *lane = selectedLane();
-    return lane && std::abs(p.y() - lane->rect.bottom()) <= 7 / m_zoom && p.x() >= lane->rect.left() && p.x() <= lane->rect.right();
+    if (!lane)
+        return false;
+    if (!lane->props.value("horizontal", true).toBool())
+        return std::abs(p.x() - lane->rect.right()) <= 7 / m_zoom && p.y() >= lane->rect.top() && p.y() <= lane->rect.bottom();
+    return std::abs(p.y() - lane->rect.bottom()) <= 7 / m_zoom && p.x() >= lane->rect.left() && p.x() <= lane->rect.right();
 }
 
 void Canvas::mousePressEvent(QMouseEvent *event) {
@@ -439,7 +511,10 @@ void Canvas::mouseMoveEvent(QMouseEvent *event) {
     } else if (m_mode == Mode::Segment) {
         m_doc->dragSegment(scene(event->position()), !free);
     } else if (m_mode == Mode::Lane) {
-        m_doc->resizeLane(m_doc->selection().value(0), m_resizeStart.height() + snap(delta.y() / m_zoom));
+        const Node *lane = selectedLane();
+        const bool rows = !lane || lane->props.value("horizontal", true).toBool();
+        m_doc->resizeLane(m_doc->selection().value(0), rows ? m_resizeStart.height() + snap(delta.y() / m_zoom)
+                                                            : m_resizeStart.width() + snap(delta.x() / m_zoom));
     } else if (m_mode == Mode::EdgeEnd) {
         const QPointF p = scene(event->position());
         m_doc->dragEdgeEnd(p, nodeAt(p, true), 12 / m_zoom);
@@ -513,7 +588,7 @@ void Canvas::hoverMoveEvent(QHoverEvent *event) {
     else if (segment >= 0) {
         const Edge *e = selectedEdge();
         setCursor(std::abs(e->points[segment].y() - e->points[segment + 1].y()) < 0.5 ? Qt::SizeVerCursor : Qt::SizeHorCursor);
-    } else if (laneHandleAt(p)) setCursor(Qt::SizeVerCursor);
+    } else if (laneHandleAt(p)) setCursor(selectedLane()->props.value("horizontal", true).toBool() ? Qt::SizeVerCursor : Qt::SizeHorCursor);
     else if (handle >= 0) setCursor(handle % 2 == 0 ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
     else if (!m_connectFrom.isEmpty()) setCursor(Qt::CrossCursor);
     else if (!now.isEmpty()) setCursor(Qt::PointingHandCursor);
@@ -687,7 +762,10 @@ void Canvas::paint(QPainter *p) {
         p->setPen(pen);
         p->setBrush(style.background);
         const double w = 14 / m_zoom, hgt = 3.5 / m_zoom;
-        p->drawRoundedRect(QRectF(lane->rect.center().x() - w, lane->rect.bottom() - hgt, 2 * w, 2 * hgt), 2 / m_zoom, 2 / m_zoom);
+        if (lane->props.value("horizontal", true).toBool())
+            p->drawRoundedRect(QRectF(lane->rect.center().x() - w, lane->rect.bottom() - hgt, 2 * w, 2 * hgt), 2 / m_zoom, 2 / m_zoom);
+        else
+            p->drawRoundedRect(QRectF(lane->rect.right() - hgt, lane->rect.center().y() - w, 2 * hgt, 2 * w), 2 / m_zoom, 2 / m_zoom);
     }
     if (!m_connectFrom.isEmpty()) {
         drawPorts(d.node(m_connectFrom));

@@ -21,6 +21,7 @@ ApplicationWindow {
 
     property bool helpVisible: false
     property bool searchVisible: false
+    property bool mapVisible: true
     property int searchIndex: -1
     property bool paletteVisible: true
     property int leftTab: 1
@@ -232,6 +233,7 @@ ApplicationWindow {
         onActivated: { if (win.sideVisible && win.sideTab === 0) win.sideVisible = false; else { win.sideVisible = true; win.sideTab = 0 } }
     }
     Shortcut { sequence: "Ctrl+K"; context: Qt.ApplicationShortcut; onActivated: win.showChat() }
+    Shortcut { sequence: "M"; context: Qt.ApplicationShortcut; onActivated: win.mapVisible = !win.mapVisible }
     Shortcut { sequence: "Ctrl+W"; context: Qt.ApplicationShortcut; onActivated: win.guard("closeTab") }
     Shortcut { sequences: ["Ctrl+Tab", "Ctrl+PgDown"]; context: Qt.ApplicationShortcut; onActivated: doc.switchTab((doc.currentTab + 1) % doc.tabs.length) }
     Shortcut { sequences: ["Ctrl+Shift+Tab", "Ctrl+PgUp"]; context: Qt.ApplicationShortcut; onActivated: doc.switchTab((doc.currentTab + doc.tabs.length - 1) % doc.tabs.length) }
@@ -307,8 +309,8 @@ ApplicationWindow {
                         }
                     }
                     Rectangle { width: 1; height: 20; color: ui.border; Layout.leftMargin: 6; Layout.rightMargin: 6 }
-                    BarButton { text: qsTr("Undo"); tip: "Ctrl+Z"; enabled: doc.canUndo; onClicked: doc.undo() }
-                    BarButton { text: qsTr("Redo"); tip: "Ctrl+Shift+Z"; enabled: doc.canRedo; onClicked: doc.redo() }
+                    BarButton { visible: win.width >= 980; text: qsTr("Undo"); tip: "Ctrl+Z"; enabled: doc.canUndo; onClicked: doc.undo() }
+                    BarButton { visible: win.width >= 980; text: qsTr("Redo"); tip: "Ctrl+Shift+Z"; enabled: doc.canRedo; onClicked: doc.redo() }
                     BarButton {
                         text: qsTr("Versions")
                         tip: qsTr("Earlier saved states of this file")
@@ -335,7 +337,7 @@ ApplicationWindow {
                     }
                     Rectangle { width: 1; height: 20; color: ui.border; Layout.leftMargin: 6; Layout.rightMargin: 6 }
                     BarButton { text: qsTr("Auto layout"); tip: qsTr("Tidy up: arrange all shapes and flows automatically (Ctrl+L)"); enabled: !doc.empty; onClicked: doc.autoLayout() }
-                    BarButton { text: qsTr("Search"); tip: qsTr("Find elements by name, notes, data, label, or colour (Ctrl+F)"); enabled: !doc.empty; active: win.searchVisible; onClicked: win.searchVisible ? win.closeSearch() : win.openSearch() }
+                    BarButton { visible: win.width >= 1120; text: qsTr("Search"); tip: qsTr("Find elements by name, notes, data, label, or colour (Ctrl+F)"); enabled: !doc.empty; active: win.searchVisible; onClicked: win.searchVisible ? win.closeSearch() : win.openSearch() }
                     Item { Layout.fillWidth: true }
                     BarButton { visible: win.width >= 1100; text: "−"; tip: qsTr("Zoom out"); onClicked: canvas.zoomBy(0.8) }
                     BarButton {
@@ -346,7 +348,7 @@ ApplicationWindow {
                     }
                     BarButton { visible: win.width >= 1100; text: "+"; tip: qsTr("Zoom in"); onClicked: canvas.zoomBy(1.25) }
                     Rectangle { width: 1; height: 20; color: ui.border; Layout.leftMargin: 6; Layout.rightMargin: 6 }
-                    BarButton { text: ui.light ? qsTr("Dark") : qsTr("Light"); tip: qsTr("Switch between light and dark mode (L)"); onClicked: ui.light = !ui.light }
+                    BarButton { visible: win.width >= 980; text: ui.light ? qsTr("Dark") : qsTr("Light"); tip: qsTr("Switch between light and dark mode (L)"); onClicked: ui.light = !ui.light }
                     BarButton { text: qsTr("Project"); tip: qsTr("Project files (F), shapes (P)"); active: win.paletteVisible && win.leftTab === 0; onClicked: win.showLeft(0) }
                     BarButton {
                         text: qsTr("Assistant"); tip: qsTr("Assistant (Ctrl+K), properties (I)"); active: win.sideVisible && win.sideTab === 1
@@ -599,6 +601,30 @@ ApplicationWindow {
                             }
                             PadButton { glyph: "→"; tip: qsTr("Connect to another element (C)"); onClicked: canvas.startConnect() }
                             PadButton { glyph: "✕"; tip: qsTr("Delete (Del)"); onClicked: doc.deleteSelection() }
+                        }
+                    }
+
+                    // The whole diagram small, while part of it is out of view.
+                    Rectangle {
+                        visible: win.mapVisible && canvas.cropped
+                        z: 3
+                        anchors.left: parent.left
+                        anchors.bottom: parent.bottom
+                        anchors.margins: 12
+                        width: 220
+                        height: 140
+                        radius: Math.min(6, theme.radius + 2)
+                        color: ui.field
+                        border.color: ui.pressed
+                        clip: true
+                        MiniMap {
+                            anchors.fill: parent
+                            anchors.margins: 1
+                            document: doc
+                            view: canvas.visibleScene
+                            dark: !ui.light
+                            accent: theme.accent
+                            onMoved: (x, y) => canvas.centerOn(x, y)
                         }
                     }
 

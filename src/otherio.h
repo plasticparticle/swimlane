@@ -13,6 +13,12 @@ namespace DmnIO {
 bool isDmn(const QByteArray &xml);
 bool load(const QByteArray &xml, Diagram &diagram, QString *error);
 QByteArray save(const Diagram &diagram, QString *error);
+// Tries a decision table on input values, one text per input column.
+// Understands the everyday entries: empty or "-" for anything, "text",
+// numbers, true/false, comparisons (< <= > >=), ranges ([1..5], (1..5]),
+// lists (a, b), and not(...). A rule with an entry beyond that is
+// reported as unclear instead of guessed at.
+QVariantMap evaluate(const QVariantMap &table, const QStringList &inputs);
 }
 
 // CMMN case models in and out: the case, its stages, tasks, milestones,

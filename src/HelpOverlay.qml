@@ -16,7 +16,7 @@ Rectangle {
         [qsTr("Rename"), "F2"], [qsTr("Connect from the selection"), "C"],
         [qsTr("Add task / gateway / end event"), "T / G / E"], [qsTr("Delete"), "Del"],
         [qsTr("Copy / paste"), "Ctrl+C / Ctrl+V"], [qsTr("Select everything"), "Ctrl+A"],
-        [qsTr("Ask the assistant"), "Ctrl+K"], [qsTr("Search the diagram"), "Ctrl+F"], [qsTr("Properties"), "I"], [qsTr("Palette"), "P"], [qsTr("Project files"), "F"],
+        [qsTr("Ask the assistant"), "Ctrl+K"], [qsTr("Search the diagram"), "Ctrl+F"], [qsTr("Overview map"), "M"], [qsTr("Next / previous tab"), "Ctrl+Tab"], [qsTr("Close the tab"), "Ctrl+W"], [qsTr("Properties"), "I"], [qsTr("Palette"), "P"], [qsTr("Project files"), "F"],
         [qsTr("Light or dark mode"), "L"], [qsTr("Cancel"), "Esc"], [qsTr("This overview"), "?"], [qsTr("Quit"), "Q"]
     ]
 

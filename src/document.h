@@ -132,6 +132,15 @@ public:
     Q_INVOKABLE void resetRoute(const QString &edgeId);
     // Opens a sub-process up to show its steps, or closes it again.
     Q_INVOKABLE void setCollapsed(const QString &id, bool collapsed);
+    // Lines the selected shapes up: left, right, top, bottom, center (on one
+    // upright line), middle (on one level line), or spreads them evenly
+    // (spreadH, spreadV).
+    Q_INVOKABLE void align(const QString &how);
+    // Swaps a lane with the one before (-1) or after (+1) it in its pool.
+    Q_INVOKABLE void moveLane(const QString &id, int step);
+    // Which rules of a decision table apply to the given input values:
+    // {matches: [row…], outputs: [[…]…], unclear: [row…]}.
+    Q_INVOKABLE QVariantMap tryTable(const QVariantMap &table, const QStringList &inputs) const;
     Q_INVOKABLE void rerouteFlows();
     Q_INVOKABLE QString nameOf(const QString &id) const;
     Q_INVOKABLE QVariantList palette(const QString &notation) const;

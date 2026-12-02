@@ -1,5 +1,7 @@
 # Swimlane
 
+[![Build and test](https://github.com/plasticparticle/swimlane/actions/workflows/ci.yml/badge.svg)](https://github.com/plasticparticle/swimlane/actions/workflows/ci.yml)
+
 ![Swimlane showing a bike shop's order process with two pools](docs/screenshot.png)
 
 A native Linux app for drawing boxes and arrows, which the industry prefers
@@ -27,7 +29,11 @@ have finished regretting the meeting that made the diagram necessary.
 - **Projects:** a folder with your diagrams, notes, images, and whatever
   else, which the assistant reads before answering.
 - **Versions:** every save keeps a copy, because "final_v3_really_final.bpmn"
-  is not a versioning strategy.
+  is not a versioning strategy. Unsaved work survives a crash, too.
+- **Tabs and links:** several diagrams open side by side, and a task can
+  lead straight to the diagram, decision table, or note behind it.
+- **Documentation:** one click turns a diagram and everything written on
+  it into a web page for the people who refuse to install anything.
 - **More than boxes:** Markdown notes, a data description, labels, and a
   colour on any element; sticky notes on the diagram; a search that
   highlights what it finds.
@@ -78,7 +84,14 @@ swimlane                              # start empty, or with the last project
    words" or "Add an approval step by the manager before the invoice".
    `Ctrl+Z` undoes whatever it did, no hard feelings.
 4. **Save and export.** `Ctrl+S` saves, `Ctrl+E` exports to SVG, PDF, or PNG,
-   ready to be pasted into a slide deck and never looked at again.
+   ready to be pasted into a slide deck and never looked at again. **Export**
+   in the top bar also writes the documentation: see
+   [Documentation](#documentation).
+
+Opening a second diagram does not close the first: each gets a tab above the
+canvas, with its own view and its own undo history. `Ctrl+Tab` walks through
+them, `Ctrl+W` or a middle click closes one (it asks first if there is
+unsaved work, it is not a monster).
 
 ## Projects
 
@@ -122,11 +135,18 @@ and travel with the project. If git is already your history, add
 For a diagram outside a project the copies go to
 `~/.local/share/swimlane/versions`.
 
-Notes in a project (Markdown, plain text, and CSV files up to 512 KB) are
-versioned too: Swimlane keeps a copy whenever it notices one changed while
-the project is open. Right-click a note and choose **Earlier versions…** to
-put an older state back; the state it had just before is kept as well.
-Images, PDFs, and other files are not versioned. We had to stop somewhere.
+The other files of a project are versioned too: Swimlane keeps a copy
+whenever it notices one changed while the project is open. Notes (Markdown,
+plain text, CSV, up to 512 KB) get up to 60 copies; images, PDFs, and
+everything else up to 8 MB get 10. Right-click a file and choose **Earlier
+versions…** to put an older state back; the state it had just before is
+kept as well. Yes, that means `.swimlane/versions` holds a copy of every
+such file. Disk space is cheap; that one diagram from March is not.
+
+**After a crash.** Diagrams with unsaved changes are written to a recovery
+folder every ten seconds. Leave in an orderly way and it is cleared; if
+Swimlane (or the laptop battery) dies, the next start offers the unsaved
+work back.
 
 ## Notes, data, and sticky notes
 
@@ -199,8 +219,28 @@ the search still on.
 In a BPMN file the colour and labels are attributes in Swimlane's own
 namespace (`swim:color`, `swim:labels`, and `swim:palette` on the root). The
 colour is also written the way bpmn.io-based tools such as Camunda Modeler
-read it, so the diagram is coloured there too. It does not work the other
-way round: colours set in those tools are not read into the palette.
+read it, so the diagram is coloured there too. It works the other way
+round as well: a colour set in one of those tools joins the palette on
+opening, named after its hex value until you give it a better one.
+
+## Links between files
+
+Any shape can lead somewhere: a call activity to the process it runs, a
+business rule task to its `.dmn` file, a task to the note that explains it.
+Under **Leads to** in the properties, type a path or pick a file of the
+project. A linked shape carries a small arrow mark on its lower right
+corner. **Open**, or `Ctrl` + double-click on the shape, follows the link:
+a diagram opens in a new tab, anything else in the app your desktop uses
+for it. Web addresses work too.
+
+## Documentation
+
+**Export › Documentation as a web page** writes one self-contained HTML
+file: the picture, then every element in reading order with its notes, data
+table, labels, colour, decision table, link, and where the flow goes next.
+Send it to the people who will never open a BPMN file, which is most
+people. **Documentation as Markdown** writes the same as a `.md` file with
+the picture as an SVG beside it, for wikis and repositories.
 
 ## Decisions and cases
 
@@ -214,19 +254,25 @@ table…** in its properties opens the table, where you edit cells, add and
 remove rules, inputs, and outputs, and set the hit policy. Each change is
 one undo step. Saving writes a `.dmn` file again.
 
-Now the honest part. Swimlane writes what it models: names, descriptions,
-requirements, tables, literal expressions, and type references. Anything
-else a DMN file from another tool holds (extension elements, further
-diagrams, contexts and other boxed expressions) is **not written back**. So
-if the file came from elsewhere, save under a new name. The copy kept under
-**Versions** has the original either way, for when you ignore this
-paragraph.
+**Try it** in the table editor adds a row of input values and shows which
+rules apply and what comes out, with the others faded. It understands the
+everyday entries: `"text"`, numbers, `true`/`false`, comparisons such as
+`>= 1000`, ranges such as `[18..65)`, lists, and `not(...)`. A rule with
+anything fancier is marked `?` rather than guessed at, and two hits under
+UNIQUE are called out as the modelling mistake they are. It is a sanity
+check, not a rules engine.
+
+What Swimlane does not model in a DMN file from another tool (extension
+elements, item definitions, contexts and other boxed expressions, vendor
+attributes) is carried along and written back unchanged, as with BPMN.
+The exception is a second drawing of the same model: Swimlane keeps one.
 
 **CMMN.** A `.cmmn` file opens with its drawing: the case, stages, tasks,
 milestones, listeners, entry and exit criteria, and case file items. What
-stands in a stage or case moves with it. Swimlane reads CMMN but does not
-write it; an edited case is saved as a `.swim` file. Both people still
-exchanging CMMN files have been notified.
+stands in a stage or case moves with it. Saving writes a `.cmmn` file
+again, as long as there is a case to put things in; connectors into a
+criterion become its sentry. Both people still exchanging CMMN files have
+been notified.
 
 Both notations are also in the shape palette, to draw from scratch.
 
@@ -267,13 +313,26 @@ automatically again" give the path back to Swimlane when you admit defeat.
 Select a lane and drag the bar on its lower edge to make that lane taller or
 lower; the lanes below and the pool follow. A lane never gets lower than
 what stands in it, so you cannot squash the accounting department, however
-tempting.
+tempting. In a pool whose lanes run downwards the bar is on the right edge
+and changes the width. **Move up** and **Move down** in the lane's
+properties swap it with its neighbour, contents and all, for when the org
+chart changes again.
 
 A collapsed sub-process that has steps inside shows **Show the steps
 inside** in its properties. That opens it up: the steps are arranged in the
 order of their flow, the sub-process grows around them, and what stood to
 its right moves over. **Close it again** hides the inside, which stays in
 the file, out of sight and out of mind.
+
+## Lining things up, and not getting lost
+
+Select two or more shapes and the properties offer **Line up**: left,
+right, top, bottom, centred on one line, or spread with equal gaps. The
+flows are redrawn to match. Your inner perfectionist may now rest.
+
+When part of the diagram is outside the window, a small overview map
+appears in the lower left corner with a frame around what you see. Click or
+drag in it to move the view; `M` hides it.
 
 ## The assistant
 
@@ -300,10 +359,23 @@ or read files.
 - the structure of the project's other diagrams.
 
 It can also read further files in the project folder on its own, for example
-to look at an image or the rest of a long note. It cannot write files, run
-commands, or read outside the project folder. That said, everything in the
-folder may go to the service you picked, so the project folder is not the
-place for the salary spreadsheet.
+to look at an image or the rest of a long note. It cannot run commands or
+read outside the project folder. That said, everything in the folder may go
+to the service you picked, so the project folder is not the place for the
+salary spreadsheet.
+
+With a project it can also work beyond the open diagram: change or create
+other diagrams (`.bpmn`, `.dmn`, `.cmmn`, `.swim`) and write Markdown notes.
+The AI tool itself still writes nothing. It proposes, and Swimlane does the
+writing, only inside the project folder, never into hidden folders, and with
+the earlier version of every touched file kept under its versions. A diagram
+that is open in another tab is left alone until you bring it to the front.
+These changes are saved at once and are not on `Ctrl+Z`; **Earlier
+versions…** is the way back.
+
+The conversation is remembered per project (in `.swimlane/chat.json`), so
+the assistant still knows tomorrow what you argued about today. **Clear**
+in the panel empties it.
 
 ## Keyboard
 
@@ -329,6 +401,10 @@ afternoon.
 | `Del` | Delete |
 | `Ctrl+C` / `Ctrl+V` | Copy / paste |
 | `Ctrl+A` | Select everything |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `Ctrl+W` | Close the tab |
+| `Ctrl` + double-click | Follow a shape's link |
+| `M` | Overview map |
 | `Ctrl+K` | Ask the assistant |
 | `Ctrl+F` or `/` | Search the diagram |
 | `I` / `P` | Properties / shapes |
@@ -348,7 +424,8 @@ Everything the window does to files, without the window:
 ```sh
 swimlane describe FILE [--json]       # elements and flows, without geometry
 swimlane check FILE [--json]          # load the file, list modelling problems
-swimlane export FILE OUT [--dark]     # render to .svg, .pdf, or .png
+swimlane export FILE OUT [--dark]     # render to .svg, .pdf, or .png;
+                                      # .html or .md writes the documentation
 swimlane layout FILE -o OUT           # arrange the diagram automatically
 swimlane reroute FILE -o OUT          # redraw the flows, shapes stay in place
 swimlane apply FILE OPS [-o OUT]      # apply operations; creates FILE if missing
@@ -381,9 +458,8 @@ take the credit.
   (extension elements, expressions, vendor attributes from Camunda and
   others) is kept and written back unchanged. We don't understand it, but we
   respect it.
-- **`.dmn`**: DMN decision models, read and written (see the honest part
-  under [Decisions and cases](#decisions-and-cases)).
-- **`.cmmn`**: CMMN case models, read only.
+- **`.dmn`**: DMN decision models, read and written, foreign content kept.
+- **`.cmmn`**: CMMN case models, read and written, foreign content kept.
 - **`.swim`**: Swimlane's own JSON format. Case models, EPC, flowchart, and
   value-chain shapes need it, because BPMN files cannot hold them.
 
@@ -394,12 +470,14 @@ Saving is atomic, and opening a file never changes it.
 In the interest of managing expectations, a skill we picked up from all
 these process diagrams:
 
-- Writing CMMN files, and DMN content beyond requirements diagrams, decision
-  tables, and literal expressions.
+- Evaluating decision tables for real. **Try it** covers the common
+  entries, not full FEEL.
 - Arranging the steps inside a sub-process to your taste. Opening one up
   places them in simple columns; the fine-tuning is on you.
-- Resizing lanes in a vertical pool. Auto layout arranges those.
-- Reading colours set in other BPMN tools.
+- Keeping more than one drawing of the same DMN model.
+- Undoing what the assistant wrote into other files with `Ctrl+Z`; those
+  go back through their versions.
+- Speaking more than English and German.
 - Attending the process review meeting on your behalf. Under investigation.
 
 ## Development
@@ -412,7 +490,8 @@ bin/install    # build the package and install it
 
 C++ and Qt Quick, no CMake, no build system you need a diagram to
 understand. `src/model` is the diagram, `src/bpmnio` reads and writes BPMN
-XML, `src/otherio` does the same for DMN and reads CMMN, `src/layout`
+XML, `src/otherio` does the same for DMN and CMMN, `src/docs` writes the
+documentation, `src/layout`
 arranges, `src/router` draws the flows, `src/renderer` paints, `src/canvas`
 is the interactive surface, `src/project` is the project folder,
 `src/history` keeps the versions and the palette, `src/ops` holds the edit

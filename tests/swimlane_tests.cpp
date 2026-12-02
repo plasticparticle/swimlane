@@ -1322,6 +1322,71 @@ private slots:
         project.close();
     }
 
+    void shapesLineUpAndLanesSwapPlaces()
+    {
+        Document doc;
+        const QString a = doc.addNode("bpmn:task", 100, 100);
+        const QString b = doc.addNode("bpmn:task", 330, 140);
+        const QString c = doc.addNode("bpmn:task", 800, 90);
+        doc.setSelection({a, b, c});
+        doc.align("top");
+        QCOMPARE(doc.diagram().node(b)->rect.top(), doc.diagram().node(a)->rect.top());
+        QCOMPARE(doc.diagram().node(c)->rect.top(), doc.diagram().node(a)->rect.top());
+        doc.align("spreadH");
+        const double gap1 = doc.diagram().node(b)->rect.left() - doc.diagram().node(a)->rect.right();
+        const double gap2 = doc.diagram().node(c)->rect.left() - doc.diagram().node(b)->rect.right();
+        QVERIFY(std::abs(gap1 - gap2) < 0.01);
+        doc.undo();
+        doc.undo();
+        QVERIFY(doc.diagram().node(b)->rect.top() != doc.diagram().node(a)->rect.top());
+
+        Document shop;
+        QVERIFY(shop.open(QFINDTESTDATA("../examples/bike-order.bpmn")));
+        const QRectF sales = shop.diagram().node("Sales")->rect, workshop = shop.diagram().node("Workshop")->rect;
+        const QRectF task = shop.diagram().node("Tune")->rect;
+        shop.moveLane("Sales", 1);
+        QCOMPARE(shop.diagram().node("Workshop")->rect.top(), sales.top());
+        QCOMPARE(shop.diagram().node("Sales")->rect.top(), sales.top() + workshop.height());
+        QCOMPARE(shop.diagram().node("Sales")->rect.height(), sales.height());
+        QCOMPARE(shop.diagram().node("Tune")->rect.top(), task.top() - sales.height());
+        QVERIFY(shop.diagram().node("Workshop")->rect.contains(shop.diagram().node("Tune")->rect));
+        // At the end of the pool there is nowhere further to go.
+        const QRectF now = shop.diagram().node("Sales")->rect;
+        shop.moveLane("Sales", 1);
+        QCOMPARE(shop.diagram().node("Sales")->rect, now);
+    }
+
+    void aDecisionTableCanBeTriedOut()
+    {
+        Document doc;
+        QVERIFY(doc.open(QFINDTESTDATA("../examples/discount.dmn")));
+        const QVariantMap table = doc.diagram().node("Discount")->props.value("table").toMap();
+        // FIRST: gold with a large order hits the first rule only.
+        QVariantMap result = doc.tryTable(table, {"gold", "1500"});
+        QCOMPARE(result.value("matches").toList(), QVariantList({0}));
+        QCOMPARE(result.value("outputs").toList().first().toList(), QVariantList({"15"}));
+        result = doc.tryTable(table, {"\"gold\"", "200"});
+        QCOMPARE(result.value("matches").toList(), QVariantList({1}));
+        result = doc.tryTable(table, {"silver", "2500"});
+        QCOMPARE(result.value("matches").toList(), QVariantList({2}));
+        result = doc.tryTable(table, {"silver", "10"});
+        QCOMPARE(result.value("outputs").toList().first().toList(), QVariantList({"0"}));
+        // Ranges, lists, negation; and UNIQUE with two hits is a conflict.
+        const QVariantMap other{{"hitPolicy", "UNIQUE"}, {"inputs", QVariantList{QVariantMap{{"label", "Age"}}, QVariantMap{{"label", "Kind"}}}},
+                                {"outputs", QVariantList{QVariantMap{{"label", "Fee"}}}},
+                                {"rules", QVariantList{QVariantList{"[18..65)", "\"a\", \"b\"", "10"}, QVariantList{"not(< 65)", "", "5"},
+                                                       QVariantList{">= 18", "\"b\"", "7"}, QVariantList{"date(\"2026-01-01\")", "", "1"}}}};
+        result = doc.tryTable(other, {"30", "a"});
+        QCOMPARE(result.value("matches").toList(), QVariantList({0}));
+        QVERIFY(!result.value("conflict").toBool());
+        QCOMPARE(result.value("unclear").toList(), QVariantList({3}));
+        result = doc.tryTable(other, {"65", "a"});
+        QCOMPARE(result.value("matches").toList(), QVariantList({1}));
+        result = doc.tryTable(other, {"40", "b"});
+        QCOMPARE(result.value("matches").toList(), QVariantList({0, 2}));
+        QVERIFY(result.value("conflict").toBool());
+    }
+
     void themeFallsBack()
     {
         QTemporaryDir dir;

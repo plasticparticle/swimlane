@@ -371,6 +371,30 @@ Item {
                 visible: root.sel.count > 1
                 Layout.fillWidth: true
                 spacing: 6
+                Caption { text: qsTr("Line up") }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Repeater {
+                        model: [
+                            { how: "left", glyph: "⇤", tip: qsTr("Left edges on one line") },
+                            { how: "center", glyph: "↔", tip: qsTr("Centres on one upright line") },
+                            { how: "right", glyph: "⇥", tip: qsTr("Right edges on one line") },
+                            { how: "top", glyph: "⤒", tip: qsTr("Top edges on one line") },
+                            { how: "middle", glyph: "↕", tip: qsTr("Centres on one level line") },
+                            { how: "bottom", glyph: "⤓", tip: qsTr("Bottom edges on one line") },
+                            { how: "spreadH", glyph: "⋯", tip: qsTr("Equal gaps from left to right (three or more)") },
+                            { how: "spreadV", glyph: "⋮", tip: qsTr("Equal gaps from top to bottom (three or more)") }
+                        ]
+                        BarButton {
+                            required property var modelData
+                            implicitWidth: 34
+                            text: modelData.glyph
+                            tip: modelData.tip
+                            onClicked: doc.align(modelData.how)
+                        }
+                    }
+                }
                 Caption { text: qsTr("Colour") }
                 Swatches {}
                 PaletteEditor { visible: root.editingColors }
@@ -448,6 +472,12 @@ Item {
                     onActivated: doc.setProp(root.sel.id, "marker", currentValue)
                 }
 
+                RowLayout {
+                    visible: !!root.sel.isLane
+                    Layout.fillWidth: true
+                    BarButton { text: root.sel.laneRows ? qsTr("Move up") : qsTr("Move left"); tip: qsTr("Swap this lane with its neighbour"); onClicked: doc.moveLane(root.sel.id, -1) }
+                    BarButton { text: root.sel.laneRows ? qsTr("Move down") : qsTr("Move right"); tip: qsTr("Swap this lane with its neighbour"); onClicked: doc.moveLane(root.sel.id, 1) }
+                }
                 BarButton {
                     visible: !!root.sel.isDecisionShape
                     text: root.sel.table ? qsTr("Decision table (%n rule(s))…", "", root.sel.ruleCount) : qsTr("Add a decision table…")

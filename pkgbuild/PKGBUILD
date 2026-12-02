@@ -1,7 +1,7 @@
 pkgname=swimlane
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
-pkgdesc='View and model business process diagrams: BPMN 2.0, EPC, flowcharts, value chains'
+pkgdesc='View and model business process diagrams: BPMN 2.0, DMN, CMMN, EPC, flowcharts, value chains'
 arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland' 'xdg-desktop-portal')

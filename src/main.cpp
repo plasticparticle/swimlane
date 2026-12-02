@@ -27,7 +27,7 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("swimlane");
     app.setOrganizationName("swimlane");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion("0.2.0");
 
     // Installed before anything is translated, and every qsTr() binding is
     // re-evaluated when the Omarchy language changes.
@@ -57,6 +57,7 @@ int main(int argc, char *argv[]) {
 
     qmlRegisterType<Canvas>("Swimlane", 1, 0, "DiagramCanvas");
     qmlRegisterType<ShapeIcon>("Swimlane", 1, 0, "ShapeIcon");
+    qmlRegisterType<MiniMap>("Swimlane", 1, 0, "MiniMap");
     qmlRegisterUncreatableType<Document>("Swimlane", 1, 0, "Document", "The app owns the document.");
 
     QStringList args = app.arguments().mid(1);

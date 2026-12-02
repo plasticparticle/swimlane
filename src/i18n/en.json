@@ -30,5 +30,21 @@
   "Decision table (%n rule(s))…": {
     "one": "Decision table (%n rule)…",
     "other": "Decision table (%n rules)…"
+  },
+  "Swimlane ended last time while %n diagram(s) had changes that were not saved:": {
+    "one": "Swimlane ended last time while %n diagram had changes that were not saved:",
+    "other": "Swimlane ended last time while %n diagrams had changes that were not saved:"
+  },
+  "%n rule(s) apply, but the hit policy allows only one": {
+    "one": "%n rule applies, but the hit policy allows only one",
+    "other": "%n rules apply, but the hit policy allows only one"
+  },
+  "No rule applies for certain; %n could not be checked": {
+    "one": "No rule applies for certain; %n could not be checked",
+    "other": "No rule applies for certain; %n could not be checked"
+  },
+  "%1: %n change(s) saved · the earlier version is kept": {
+    "one": "%1: %n change saved · the earlier version is kept",
+    "other": "%1: %n changes saved · the earlier version is kept"
   }
 }

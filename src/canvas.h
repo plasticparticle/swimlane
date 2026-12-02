@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QImage>
 #include <QQuickPaintedItem>
 
 #include "document.h"
@@ -18,6 +19,8 @@ class Canvas : public QQuickPaintedItem {
     Q_PROPERTY(QRectF selectionRect READ selectionRect NOTIFY overlayChanged)
     Q_PROPERTY(QVariantMap hoverDetails READ hoverDetails NOTIFY hoverChanged)
     Q_PROPERTY(QString search READ search WRITE setSearch NOTIFY searchChanged)
+    Q_PROPERTY(QRectF visibleScene READ visibleScene NOTIFY viewChanged)
+    Q_PROPERTY(bool cropped READ cropped NOTIFY viewChanged)
     Q_PROPERTY(QStringList hits READ hits NOTIFY hitsChanged)
 
 public:
@@ -56,6 +59,11 @@ public:
     Q_INVOKABLE QPointF toScene(double x, double y) const;
     Q_INVOKABLE QRectF itemRect(const QString &id) const;
     Q_INVOKABLE void reveal(const QString &id);
+    // The part of the drawing the window shows, and whether some of the
+    // diagram lies outside it.
+    QRectF visibleScene() const { return QRectF(scene(QPointF(0, 0)), scene(QPointF(width(), height()))); }
+    bool cropped() const;
+    Q_INVOKABLE void centerOn(double x, double y);
 
 signals:
     void documentChanged();
@@ -118,6 +126,47 @@ private:
     QString m_search;
     mutable QStringList m_hits;
     mutable int m_hitRevision = -1;
+};
+
+// The whole diagram small, with a frame around what the window shows.
+// Clicking or dragging in it moves the view there.
+class MiniMap : public QQuickPaintedItem {
+    Q_OBJECT
+    Q_PROPERTY(Document *document READ document WRITE setDocument NOTIFY changed)
+    Q_PROPERTY(QRectF view READ view WRITE setView NOTIFY changed)
+    Q_PROPERTY(bool dark READ dark WRITE setDark NOTIFY changed)
+    Q_PROPERTY(QColor accent READ accent WRITE setAccent NOTIFY changed)
+
+public:
+    explicit MiniMap(QQuickItem *parent = nullptr);
+    Document *document() const { return m_doc; }
+    void setDocument(Document *document);
+    QRectF view() const { return m_view; }
+    void setView(const QRectF &view) { m_view = view; update(); }
+    bool dark() const { return m_dark; }
+    void setDark(bool dark) { m_dark = dark; m_revision = -1; update(); }
+    QColor accent() const { return m_accent; }
+    void setAccent(const QColor &accent) { m_accent = accent; m_revision = -1; update(); }
+    void paint(QPainter *painter) override;
+
+signals:
+    void changed();
+    void moved(double x, double y);
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+
+private:
+    void go(const QPointF &at);
+    Document *m_doc = nullptr;
+    QRectF m_view, m_shown;
+    double m_scale = 1;
+    QPointF m_origin;
+    bool m_dark = true;
+    QColor m_accent{"#FFD60A"};
+    QImage m_picture;
+    int m_revision = -1;
 };
 
 // One element drawn small, for the palette.

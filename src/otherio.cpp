@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDomDocument>
 #include <QHash>
+#include <QRegularExpression>
 #include <QSet>
 #include <QTextStream>
 #include <cmath>
@@ -374,6 +375,107 @@ QByteArray save(const Diagram &d, QString *error) {
     }
     out += "    </" + di + ":DMNDiagram>\n  </" + di + ":DMNDI>\n</" + p + "definitions>\n";
     return out.toUtf8();
+}
+
+}
+
+namespace DmnIO {
+
+namespace {
+
+// 1 matches, 0 does not, -1 cannot tell.
+int matchUnary(QString test, const QString &given) {
+    test = test.trimmed();
+    if (test.isEmpty() || test == "-")
+        return 1;
+    bool isNumber = false;
+    const double value = given.trimmed().toDouble(&isNumber);
+    auto text = [](QString s) {
+        s = s.trimmed();
+        if (s.size() >= 2 && s.startsWith('"') && s.endsWith('"')) s = s.mid(1, s.size() - 2);
+        return s;
+    };
+    static const QRegularExpression compare("^(<=|>=|<|>|=)\\s*(-?[0-9.]+)$");
+    static const QRegularExpression range("^([\\[\\(\\]])\\s*(-?[0-9.]+)\\s*\\.\\.\\s*(-?[0-9.]+)\\s*([\\]\\)\\[])$");
+    if (const auto m = compare.match(test); m.hasMatch()) {
+        if (!isNumber) return 0;
+        const double limit = m.captured(2).toDouble();
+        const QString op = m.captured(1);
+        return op == "<" ? value < limit : op == "<=" ? value <= limit : op == ">" ? value > limit : op == ">=" ? value >= limit : value == limit;
+    }
+    if (const auto m = range.match(test); m.hasMatch()) {
+        if (!isNumber) return 0;
+        const double low = m.captured(2).toDouble(), high = m.captured(3).toDouble();
+        const bool lowIn = m.captured(1) == "[", highIn = m.captured(4) == "]";
+        return (lowIn ? value >= low : value > low) && (highIn ? value <= high : value < high);
+    }
+    bool testNumber = false;
+    const double number = test.toDouble(&testNumber);
+    if (testNumber)
+        return isNumber && value == number;
+    if (test == "true" || test == "false")
+        return given.trimmed().toLower() == test;
+    if (test.startsWith('"') && test.endsWith('"') && test.count('"') == 2)
+        return text(test) == text(given);
+    return -1;
+}
+
+int matchEntry(QString test, const QString &given) {
+    test = test.trimmed();
+    if (test.startsWith("not(") && test.endsWith(')')) {
+        const int inner = matchEntry(test.mid(4, test.size() - 5), given);
+        return inner < 0 ? -1 : !inner;
+    }
+    // A list means: any of these. Commas inside quotes do not split.
+    QStringList parts;
+    QString part;
+    bool quoted = false;
+    for (const QChar ch : test) {
+        if (ch == '"') quoted = !quoted;
+        if (ch == ',' && !quoted) { parts << part; part.clear(); }
+        else part += ch;
+    }
+    parts << part;
+    bool unclear = false;
+    for (const QString &one : parts) {
+        const int result = matchUnary(one, given);
+        if (result == 1) return 1;
+        unclear |= result < 0;
+    }
+    return unclear ? -1 : 0;
+}
+
+}
+
+QVariantMap evaluate(const QVariantMap &table, const QStringList &inputs) {
+    const int columns = table.value("inputs").toList().size();
+    const QString policy = table.value("hitPolicy", "UNIQUE").toString();
+    QVariantList matches, outputs, unclear;
+    int row = 0;
+    for (const auto &rule : table.value("rules").toList()) {
+        const QVariantList cells = rule.toList();
+        int verdict = 1;
+        for (int c = 0; c < columns && verdict != 0; ++c) {
+            const int one = matchEntry(cells.value(c).toString(), inputs.value(c));
+            if (one == 0) verdict = 0;
+            else if (one < 0) verdict = -1;
+        }
+        if (verdict == 1) {
+            matches << row;
+            outputs << QVariant(cells.mid(columns));
+        } else if (verdict < 0) {
+            unclear << row;
+        }
+        ++row;
+    }
+    // FIRST stops at the first rule that applies; the others list them all,
+    // so that two hits under UNIQUE show up as the mistake they are.
+    if (policy == "FIRST" && matches.size() > 1) {
+        matches = {matches.first()};
+        outputs = {outputs.first()};
+    }
+    return {{"matches", matches}, {"outputs", outputs}, {"unclear", unclear},
+            {"conflict", (policy == "UNIQUE") && matches.size() > 1}};
 }
 
 }

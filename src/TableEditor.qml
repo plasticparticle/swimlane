@@ -12,6 +12,10 @@ Popup {
     readonly property var sel: doc.selected
     readonly property var table: sel.id === decisionId && sel.table ? sel.table : ({ hitPolicy: "UNIQUE", inputs: [], outputs: [], rules: [] })
     readonly property int cellWidth: 170
+    // Trying the table out: one value per input, and the rules that apply.
+    property var tryValues: []
+    property bool trying: false
+    readonly property var verdict: trying ? doc.tryTable(table, tryValues) : ({ matches: [], outputs: [], unclear: [], conflict: false })
 
     function openFor(id) {
         decisionId = id
@@ -68,12 +72,12 @@ Popup {
     parent: Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(parent.width - 80, Math.max(760, 110 + cellWidth * (table.inputs.length + table.outputs.length) + 40))
-    height: Math.min(parent.height - 80, 190 + 38 * Math.max(3, table.rules.length + 1))
+    height: Math.min(parent.height - 80, 230 + 38 * Math.max(3, table.rules.length + 1))
     modal: true
     focus: true
     padding: 18
     Material.roundedScale: theme.radius
-    onClosed: decisionId = ""
+    onClosed: { decisionId = ""; trying = false; tryValues = [] }
     background: Rectangle {
         color: ui.panel
         radius: Math.min(8, theme.radius + 2)
@@ -88,6 +92,15 @@ Popup {
         topPadding: 4; bottomPadding: 4
         leftPadding: 8; rightPadding: 6
         font.pixelSize: 13
+        property string hint: ""
+        Text {
+            visible: parent.text === ""
+            x: parent.leftPadding
+            anchors.verticalCenter: parent.verticalCenter
+            text: parent.hint
+            color: ui.faint
+            font.pixelSize: 12
+        }
     }
 
     contentItem: ColumnLayout {
@@ -181,8 +194,11 @@ Popup {
                         id: ruleRow
                         required property var modelData
                         required property int index
+                        readonly property bool hit: root.verdict.matches.indexOf(index) >= 0
+                        readonly property bool unclear: root.verdict.unclear.indexOf(index) >= 0
                         spacing: 4
-                        Text { width: 30; height: 32; text: ruleRow.index + 1; color: ui.muted; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                        opacity: root.trying && !hit && !unclear ? 0.4 : 1
+                        Text { width: 30; height: 32; text: ruleRow.hit ? "✓" : ruleRow.unclear ? "?" : ruleRow.index + 1; color: ui.muted; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                         Repeater {
                             model: root.table.inputs.length + root.table.outputs.length
                             Cell {
@@ -197,8 +213,35 @@ Popup {
                 }
             }
         }
+        // The values to try, under their input columns.
+        Row {
+            visible: root.trying
+            spacing: 4
+            Text { width: 30; height: 32; text: "▶"; color: ui.accentText; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+            Repeater {
+                model: root.trying ? root.table.inputs.length : 0
+                Cell {
+                    required property int index
+                    font.family: "monospace"
+                    hint: root.table.inputs[index] ? root.table.inputs[index].label : ""
+                    onTextEdited: { const v = root.tryValues.slice(); while (v.length <= index) v.push(""); v[index] = text; root.tryValues = v }
+                }
+            }
+            Text {
+                height: 32
+                leftPadding: 8
+                verticalAlignment: Text.AlignVCenter
+                font.pixelSize: 13
+                color: root.verdict.conflict ? "#ff6b6b" : ui.text
+                text: root.verdict.conflict ? qsTr("%n rule(s) apply, but the hit policy allows only one", "", root.verdict.matches.length)
+                    : root.verdict.matches.length === 0
+                      ? (root.verdict.unclear.length > 0 ? qsTr("No rule applies for certain; %n could not be checked", "", root.verdict.unclear.length) : qsTr("No rule applies"))
+                    : "→  " + root.verdict.outputs.map(o => o.join(", ")).join("   ·   ")
+            }
+        }
         RowLayout {
             Layout.fillWidth: true
+            BarButton { text: qsTr("Try it"); active: root.trying; tip: qsTr("Enter values and see which rules apply"); onClicked: { root.trying = !root.trying; root.tryValues = [] } }
             BarButton { text: qsTr("+ Rule"); onClicked: root.addRule() }
             BarButton { text: qsTr("+ Input"); onClicked: root.addColumn(false) }
             BarButton { text: qsTr("+ Output"); onClicked: root.addColumn(true) }

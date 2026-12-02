@@ -79,7 +79,7 @@ int run(const QStringList &arguments) {
         return 0;
     }
     if (command == "--version" || command == "-v") {
-        out() << "swimlane " << "0.1.0" << "\n";
+        out() << "swimlane " << "0.2.0" << "\n";
         return 0;
     }
     if (command == "ops") {

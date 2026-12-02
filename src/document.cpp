@@ -2,6 +2,7 @@
 
 #include "docs.h"
 #include "history.h"
+#include "otherio.h"
 
 #include <QLineF>
 #include <QTimer>
@@ -588,6 +589,8 @@ QVariantMap Document::selected() const {
         info["isDecisionShape"] = n->type == "dmn:decision";
         if (n->props.contains("table")) info["table"] = n->props.value("table");
         info["ruleCount"] = int(n->props.value("table").toMap().value("rules").toList().size());
+        info["isLane"] = n->type == "bpmn:lane";
+        info["laneRows"] = n->props.value("horizontal", true).toBool();
         info["isSubProcess"] = Types::isSubProcess(n->type);
         info["collapsed"] = n->props.value("collapsed").toBool();
         info["insideCount"] = Types::isSubProcess(n->type) ? int(m_diagram.descendants(n->id).size()) : 0;
@@ -1321,8 +1324,40 @@ void Document::endSegment() {
 
 void Document::resizeLane(const QString &id, double height) {
     const Node *lane = m_diagram.node(id);
-    if (!lane || lane->type != "bpmn:lane" || !lane->props.value("horizontal", true).toBool())
+    if (!lane || lane->type != "bpmn:lane")
         return;
+    if (!lane->props.value("horizontal", true).toBool()) {
+        // A lane that runs downwards gets wider; what is to its right in
+        // the pool moves over, and the pool grows.
+        double least = lane->rect.left() + 80;
+        for (const QString &inside : m_diagram.descendants(id))
+            if (const Node *n = m_diagram.node(inside); n && !n->hidden())
+                least = std::max(least, n->rect.right() + 10);
+        const double amount = std::max(lane->rect.left() + height, least) - lane->rect.right();
+        if (std::abs(amount) < 0.5)
+            return;
+        if (!m_moved) {
+            push();
+            m_moved = true;
+        }
+        const double line = m_diagram.node(id)->rect.right();
+        const QString pool = m_diagram.rootOf(id);
+        QSet<QString> above{id}, inPool{pool}, shifted;
+        for (const Node *up = m_diagram.node(m_diagram.node(id)->parent); up; up = m_diagram.node(up->parent)) above.insert(up->id);
+        for (const QString &in : m_diagram.descendants(pool)) inPool.insert(in);
+        for (auto &n : m_diagram.nodes) {
+            if (!inPool.contains(n.id)) continue;
+            if (above.contains(n.id)) n.rect.setRight(n.rect.right() + amount);
+            else if (n.rect.left() >= line - 0.5) { n.rect.translate(amount, 0); shifted.insert(n.id); }
+        }
+        for (auto &e : m_diagram.edges) {
+            const bool s = shifted.contains(e.source), t = shifted.contains(e.target);
+            if (s && t) for (auto &p : e.points) p.rx() += amount;
+            else if (s || t) Layout::routeEdge(m_diagram, e);
+        }
+        touch();
+        return;
+    }
     // Not lower than what stands in it.
     double least = lane->rect.top() + 60;
     for (const QString &inside : m_diagram.descendants(id))
@@ -1391,6 +1426,123 @@ void Document::setCollapsed(const QString &id, bool collapsed) {
     if (collapsed) Layout::closeSubProcess(m_diagram, id);
     else Layout::openSubProcess(m_diagram, id);
     touch();
+}
+
+void Document::align(const QString &how) {
+    QVector<int> picked;
+    for (int i = 0; i < m_diagram.nodes.size(); ++i) {
+        const Node &n = m_diagram.nodes[i];
+        if (m_selection.contains(n.id) && !n.hidden() && !Types::isContainer(n.type) && n.type != "bpmn:boundaryEvent")
+            picked << i;
+    }
+    const bool spread = how.startsWith("spread");
+    if (picked.size() < (spread ? 3 : 2))
+        return;
+    QRectF all;
+    for (int i : picked) all = all.isNull() ? m_diagram.nodes[i].rect : all.united(m_diagram.nodes[i].rect);
+    QHash<QString, QPointF> moves;
+    if (spread) {
+        const bool across = how == "spreadH";
+        std::sort(picked.begin(), picked.end(), [&](int a, int b) {
+            const QPointF ca = m_diagram.nodes[a].rect.center(), cb = m_diagram.nodes[b].rect.center();
+            return across ? ca.x() < cb.x() : ca.y() < cb.y();
+        });
+        // Equal gaps between the shapes, the outer two stay.
+        double used = 0;
+        for (int i : picked) used += across ? m_diagram.nodes[i].rect.width() : m_diagram.nodes[i].rect.height();
+        const double gap = ((across ? all.width() : all.height()) - used) / (picked.size() - 1);
+        double at = across ? all.left() : all.top();
+        for (int i : picked) {
+            const QRectF r = m_diagram.nodes[i].rect;
+            moves[m_diagram.nodes[i].id] = across ? QPointF(at - r.left(), 0) : QPointF(0, at - r.top());
+            at += (across ? r.width() : r.height()) + gap;
+        }
+    } else {
+        for (int i : picked) {
+            const QRectF r = m_diagram.nodes[i].rect;
+            QPointF by;
+            if (how == "left") by.setX(all.left() - r.left());
+            else if (how == "right") by.setX(all.right() - r.right());
+            else if (how == "center") by.setX(all.center().x() - r.center().x());
+            else if (how == "top") by.setY(all.top() - r.top());
+            else if (how == "bottom") by.setY(all.bottom() - r.bottom());
+            else if (how == "middle") by.setY(all.center().y() - r.center().y());
+            else return;
+            moves[m_diagram.nodes[i].id] = by;
+        }
+    }
+    bool any = false;
+    for (const QPointF &by : moves) any |= std::abs(by.x()) > 0.5 || std::abs(by.y()) > 0.5;
+    if (!any)
+        return;
+    push();
+    QSet<QString> moved;
+    for (auto it = moves.begin(); it != moves.end(); ++it) {
+        // What stands in or on a shape goes with it.
+        QStringList ids = m_diagram.descendants(it.key());
+        ids.prepend(it.key());
+        for (const QString &id : ids)
+            if (Node *n = m_diagram.node(id); n && !moved.contains(id)) {
+                n->rect.translate(it.value());
+                moved.insert(id);
+            }
+    }
+    QVector<int> touched;
+    for (int i = 0; i < m_diagram.edges.size(); ++i)
+        if (moved.contains(m_diagram.edges[i].source) || moved.contains(m_diagram.edges[i].target))
+            touched << i;
+    Layout::routeEdges(m_diagram, touched);
+    touch();
+}
+
+void Document::moveLane(const QString &id, int step) {
+    const Node *lane = m_diagram.node(id);
+    if (!lane || lane->type != "bpmn:lane" || step == 0)
+        return;
+    const bool rows = lane->props.value("horizontal", true).toBool();
+    auto start = [&](const Node &n) { return rows ? n.rect.top() : n.rect.left(); };
+    // The neighbour on that side, among the lanes of the same parent.
+    const Node *other = nullptr;
+    for (const auto &n : m_diagram.nodes) {
+        if (n.type != "bpmn:lane" || n.parent != lane->parent || n.id == id || n.hidden())
+            continue;
+        const double gap = (start(n) - start(*lane)) * (step > 0 ? 1 : -1);
+        if (gap > 0 && (!other || gap < (start(*other) - start(*lane)) * (step > 0 ? 1 : -1)))
+            other = &n;
+    }
+    if (!other)
+        return;
+    const QString otherId = other->id;
+    const Node *first = step > 0 ? lane : other, *second = step > 0 ? other : lane;
+    const double firstSize = rows ? first->rect.height() : first->rect.width();
+    const double secondSize = rows ? second->rect.height() : second->rect.width();
+    const QString firstId = first->id, secondId = second->id;
+    push();
+    QSet<QString> moved;
+    auto shift = [&](const QString &root, double by) {
+        QStringList ids = m_diagram.descendants(root);
+        ids.prepend(root);
+        for (const QString &one : ids)
+            if (Node *n = m_diagram.node(one)) {
+                n->rect.translate(rows ? QPointF(0, by) : QPointF(by, 0));
+                moved.insert(one);
+            }
+    };
+    shift(firstId, secondSize);
+    shift(secondId, -firstSize);
+    Q_UNUSED(otherId)
+    QVector<int> touched;
+    for (int i = 0; i < m_diagram.edges.size(); ++i) {
+        Edge &e = m_diagram.edges[i];
+        const bool s = moved.contains(e.source), t = moved.contains(e.target);
+        if (s || t) { e.props.remove("route"); e.points.clear(); touched << i; }
+    }
+    Layout::routeEdges(m_diagram, touched);
+    touch();
+}
+
+QVariantMap Document::tryTable(const QVariantMap &table, const QStringList &inputs) const {
+    return DmnIO::evaluate(table, inputs);
 }
 
 void Document::resetRoute(const QString &edgeId) {
