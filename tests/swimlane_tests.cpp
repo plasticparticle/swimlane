@@ -954,6 +954,31 @@ private slots:
         QCOMPARE(later, ids);
     }
 
+    void decisionModelsAreArrangedFromTheBottomUp()
+    {
+        Diagram d;
+        auto add = [](const char *id, const char *type) { return QJsonObject{{"op", "add"}, {"id", id}, {"type", type}, {"name", id}}; };
+        auto link = [](const char *from, const char *to) { return QJsonObject{{"op", "connect"}, {"from", from}, {"to", to}}; };
+        const QJsonArray ops{add("Final", "dmn:decision"), add("Risk", "dmn:decision"), add("Afford", "dmn:decision"),
+                             add("Score", "dmn:inputData"), add("Applicant", "dmn:inputData"), add("Policy", "dmn:knowledgeSource"),
+                             link("Risk", "Final"), link("Afford", "Final"), link("Score", "Risk"), link("Applicant", "Risk"),
+                             link("Applicant", "Afford"), link("Policy", "Final"), QJsonObject{{"op", "layout"}}};
+        QCOMPARE(Ops::apply(d, ops).applied, int(ops.size()));
+        auto rect = [&](const char *id) { return d.node(id)->rect; };
+        // What is required stands below what requires it.
+        QVERIFY(rect("Final").bottom() < rect("Risk").top());
+        QVERIFY(rect("Final").bottom() < rect("Afford").top());
+        QVERIFY(rect("Risk").bottom() < rect("Score").top());
+        QVERIFY(rect("Afford").bottom() < rect("Applicant").top());
+        // The source of knowledge stands beside its decision, not in a row of its own.
+        QVERIFY(rect("Policy").left() > rect("Final").right());
+        QVERIFY(rect("Policy").intersects(QRectF(-1e6, rect("Final").top(), 2e6, rect("Final").height())));
+        for (const auto &a : d.nodes)
+            for (const auto &b : d.nodes)
+                QVERIFY2(a.id == b.id || !a.rect.intersects(b.rect), qPrintable(a.id + " on " + b.id));
+        for (const auto &e : d.edges) QVERIFY(e.points.size() >= 2);
+    }
+
     void renamingAFileTakesItsTabAndVersionsAlong()
     {
         QTemporaryDir dir;

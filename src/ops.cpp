@@ -188,6 +188,24 @@ Result apply(Diagram &d, const QJsonArray &ops) {
 
     // New elements arrive without coordinates. A few are fitted in next to
     // their neighbours; a new or rebuilt diagram is laid out as a whole.
+    // A decision that shows its rules in the diagram is as big as they are.
+    QStringList fit;
+    for (auto &n : d.nodes) {
+        if (n.type != "dmn:decision" || !n.props.contains("expanded"))
+            continue;
+        if (!n.props.value("expanded").toBool() || !n.props.contains("table")) { n.props.remove("expanded"); continue; }
+        const QSizeF size = Render::expandedSize(n);
+        if (std::abs(n.rect.width() - std::ceil(size.width())) < 1 && std::abs(n.rect.height() - std::ceil(size.height())) < 1)
+            continue;
+        fit << n.id;
+    }
+    // Sizes come first: an arrangement of the whole works with them, and a
+    // shape without a place yet has nobody to push aside.
+    for (const QString &id : fit) {
+        const QSizeF size = Render::expandedSize(*d.node(id));
+        if (layout || unplaced.contains(id)) d.node(id)->rect.setSize(QSizeF(std::ceil(size.width()), std::ceil(size.height())));
+        else Layout::resizeInPlace(d, id, size);
+    }
     // A step added to a stage has to fit inside it, and the stage inside
     // its case: boxes in boxes are arranged as a whole.
     for (const QString &id : unplaced) {
@@ -202,19 +220,6 @@ Result apply(Diagram &d, const QJsonArray &ops) {
             if ((newEdges.contains(e.id) && e.points.size() < 2) || moved.contains(e.source) || moved.contains(e.target))
                 Layout::routeEdge(d, e);
     }
-    // A decision that shows its rules in the diagram is as big as they are.
-    QStringList fit;
-    for (auto &n : d.nodes) {
-        if (n.type != "dmn:decision" || !n.props.contains("expanded"))
-            continue;
-        if (!n.props.value("expanded").toBool() || !n.props.contains("table")) { n.props.remove("expanded"); continue; }
-        const QSizeF size = Render::expandedSize(n);
-        if (std::abs(n.rect.width() - std::ceil(size.width())) < 1 && std::abs(n.rect.height() - std::ceil(size.height())) < 1)
-            continue;
-        fit << n.id;
-    }
-    for (const QString &id : fit)
-        Layout::resizeInPlace(d, id, Render::expandedSize(*d.node(id)));
     // Last, once everything has its place.
     for (const QString &id : refold) {
         const Node *n = d.node(id);

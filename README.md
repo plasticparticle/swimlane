@@ -317,6 +317,11 @@ been notified.
 
 Both notations are also in the shape palette, to draw from scratch.
 
+**Auto layout** arranges a decision model the way they are usually read:
+the decision everything leads to on top, what it requires in the rows
+below, input data lowest, and knowledge sources beside the decision they
+serve. Rows make room for decisions that show their table.
+
 **Auto layout** knows that a case model is boxes in boxes: every stage is
 drawn around its own steps, the case plan around its stages, and what a
 connector leads to stands to the right of where it comes from. `.dmn` and
