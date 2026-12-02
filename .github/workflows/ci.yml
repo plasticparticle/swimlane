@@ -1,0 +1,37 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# The workflow only reads the repository; it has nothing to publish.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: archlinux:latest
+    steps:
+      - name: Install Qt and the compiler
+        run: pacman -Syu --noconfirm --needed base-devel git qt6-base qt6-declarative qt6-svg qt6-wayland ttf-dejavu
+      # Pinned to a commit, so a moved tag cannot change what runs here.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build
+        run: bin/build
+      - name: Test
+        run: bin/test
+      - name: The commands work without a display
+        run: |
+          build/swimlane check examples/bike-order.bpmn
+          build/swimlane export examples/bike-order.bpmn /tmp/bike.svg
+          build/swimlane export examples/discount.dmn /tmp/discount.png
+          build/swimlane export examples/complaint.cmmn /tmp/complaint.pdf
