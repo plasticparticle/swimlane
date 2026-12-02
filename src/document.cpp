@@ -947,9 +947,63 @@ void Document::showTable(const QString &id, bool shown) {
         return;
     push();
     n = m_diagram.node(id);
-    if (shown) n->props["expanded"] = true;
-    else n->props.remove("expanded");
-    fitDecision(*n);
+    if (shown) {
+        // Unfolding pushes neighbours aside and redraws their connections.
+        // What it changes is written down, so folding puts every shape and
+        // every line back exactly where it was.
+        QHash<QString, QPointF> places;
+        QHash<QString, QVector<QPointF>> lines;
+        for (const auto &o : m_diagram.nodes) places[o.id] = o.rect.topLeft();
+        for (const auto &e : m_diagram.edges) lines[e.id] = e.points;
+        n->props["expanded"] = true;
+        fitDecision(*n);
+        QVariantMap moved, redrawn;
+        for (const auto &o : m_diagram.nodes) {
+            const QPointF by = o.rect.topLeft() - places.value(o.id);
+            if (o.id != id && !by.isNull()) moved[o.id] = QVariantList{by.x(), by.y()};
+        }
+        for (const auto &e : m_diagram.edges) {
+            if (e.points == lines.value(e.id)) continue;
+            QVariantList flat;
+            for (const QPointF &point : lines.value(e.id)) flat << point.x() << point.y();
+            redrawn[e.id] = flat;
+        }
+        n->props["_folded"] = QVariantMap{{"moved", moved}, {"edges", redrawn}};
+    } else {
+        const QVariantMap before = n->props.take("_folded").toMap();
+        n->props.remove("expanded");
+        if (before.isEmpty()) {
+            fitDecision(*n);
+        } else {
+            const TypeInfo *usual = Types::info(n->type);
+            n->rect.setSize(QSizeF(usual ? usual->w : 160, usual ? usual->h : 70));
+            const QVariantMap moved = before.value("moved").toMap();
+            for (auto it = moved.begin(); it != moved.end(); ++it)
+                if (Node *o = m_diagram.node(it.key()))
+                    o->rect.translate(-it.value().toList().value(0).toDouble(), -it.value().toList().value(1).toDouble());
+            // A line goes back to its old course when both its ends are
+            // where that course expects them; a shape moved in between gets
+            // a fresh one.
+            const QVariantMap redrawn = before.value("edges").toMap();
+            auto meets = [](const Node *shape, const QPointF &point) {
+                return shape && shape->rect.adjusted(-4, -4, 4, 4).contains(point);
+            };
+            for (auto &e : m_diagram.edges) {
+                const bool touched = e.source == id || e.target == id || moved.contains(e.source) || moved.contains(e.target);
+                if (!redrawn.contains(e.id)) {
+                    if (touched) Layout::routeEdge(m_diagram, e);
+                    continue;
+                }
+                const QVariantList flat = redrawn.value(e.id).toList();
+                QVector<QPointF> points;
+                for (int i = 0; i + 1 < flat.size(); i += 2) points << QPointF(flat[i].toDouble(), flat[i + 1].toDouble());
+                if (points.size() >= 2 && meets(m_diagram.node(e.source), points.first()) && meets(m_diagram.node(e.target), points.last()))
+                    e.points = points;
+                else
+                    Layout::routeEdge(m_diagram, e);
+            }
+        }
+    }
     touch();
 }
 

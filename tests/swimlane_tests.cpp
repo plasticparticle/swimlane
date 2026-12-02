@@ -869,6 +869,21 @@ private slots:
         QCOMPARE(Render::tableMark(*doc.diagram().node(id)).center().x(), folded.center().x());
         QCOMPARE(Render::tableMark(*doc.diagram().node(id)).center().y(), folded.top());
 
+        // How everything stood and ran before.
+        QHash<QString, QRectF> places;
+        QHash<QString, QVector<QPointF>> lines;
+        for (const auto &n : doc.diagram().nodes) places[n.id] = n.rect;
+        for (const auto &e : doc.diagram().edges) lines[e.id] = e.points;
+        auto asBefore = [&] {
+            for (const auto &n : doc.diagram().nodes) if (n.rect != places.value(n.id)) return false;
+            for (const auto &e : doc.diagram().edges) if (e.points != lines.value(e.id)) return false;
+            return true;
+        };
+        doc.showTable(id, true);
+        QVERIFY(!asBefore());
+        doc.showTable(id, false);
+        QVERIFY(asBefore());
+
         doc.showTable(id, true);
         const QRectF open = doc.diagram().node(id)->rect;
         const QSizeF table = Render::tableSize(doc.diagram().node(id)->props.value("table").toMap());
@@ -882,8 +897,10 @@ private slots:
         QVERIFY(doc.open(dir.path() + "/cover.dmn"));
         QVERIFY(doc.diagram().node(id)->props.value("expanded").toBool());
         QCOMPARE(doc.diagram().node(id)->rect.size(), open.size());
+        // Folding after a save and a fresh start still leads all the way back.
         doc.showTable(id, false);
         QCOMPARE(doc.diagram().node(id)->rect.size(), folded.size());
+        QVERIFY(asBefore());
         doc.undo();
         QCOMPARE(doc.diagram().node(id)->rect.size(), open.size());
     }

@@ -77,7 +77,8 @@ QString num(double v) { return QString::number(std::round(v * 100) / 100.0, 'g',
 // the drawing, so a diagram comes back from its file as it went in.
 QString kept(const QVariantMap &props, const QString &name, bool notes) {
     QJsonObject keep;
-    for (const char *key : {"link", "color", "labels", "data", "sticker"})
+    // "_folded" is how an unfolded decision finds its way back.
+    for (const char *key : {"link", "color", "labels", "data", "sticker", "_folded"})
         if (props.contains(key)) keep[key] = QJsonValue::fromVariant(props.value(key));
     if (notes && !props.value("notes").toString().trimmed().isEmpty()) keep["notes"] = props.value("notes").toString();
     if (!name.trimmed().isEmpty()) keep["name"] = name;
