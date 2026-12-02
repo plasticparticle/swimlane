@@ -39,7 +39,7 @@ have finished regretting the meeting that made the diagram necessary.
 On Omarchy or any Arch-based system (you use Arch, we know, you mentioned it):
 
 ```sh
-git clone <this repository> swimlane && cd swimlane
+git clone https://github.com/plasticparticle/swimlane.git && cd swimlane
 bin/install
 ```
 
