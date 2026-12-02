@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Definitions_1" namespace="https://swimlane.app/dmn" xmlns:dmndi="https://www.omg.org/spec/DMN/20191111/DMNDI/" xmlns:dc="http://www.omg.org/spec/DMN/20180521/DC/" xmlns:di="http://www.omg.org/spec/DMN/20180521/DI/" name="cover">
+  <inputData id="Policy" name="Policy">
+    <variable id="Policy_var" name="Policy" />
+  </inputData>
+  <inputData id="Damage" name="Damage report">
+    <variable id="Damage_var" name="Damage report" />
+  </inputData>
+  <knowledgeSource id="Terms" name="Policy terms 2026">
+  </knowledgeSource>
+  <decision id="Cover" name="Is it covered?">
+    <variable id="Cover_var" name="Is it covered?" />
+    <informationRequirement id="Flow_1">
+      <requiredInput href="#Policy" />
+    </informationRequirement>
+    <informationRequirement id="Flow_2">
+      <requiredInput href="#Damage" />
+    </informationRequirement>
+    <authorityRequirement id="Flow_3">
+      <requiredAuthority href="#Terms" />
+    </authorityRequirement>
+    <decisionTable hitPolicy="FIRST" id="Cover_table">
+      <input label="Policy status" id="Cover_in1">
+        <inputExpression id="Cover_in1_exp">
+          <text>status</text>
+        </inputExpression>
+      </input>
+      <input label="Cause" id="Cover_in2">
+        <inputExpression id="Cover_in2_exp">
+          <text>cause</text>
+        </inputExpression>
+      </input>
+      <input label="Driver age" id="Cover_in3">
+        <inputExpression id="Cover_in3_exp">
+          <text>age</text>
+        </inputExpression>
+      </input>
+      <output label="Covered" name="covered" id="Cover_out1" />
+      <output label="Reason" name="reason" id="Cover_out2" />
+      <rule id="Cover_rule1">
+        <inputEntry id="Cover_rule1_r1c1">
+          <text>&quot;lapsed&quot;</text>
+        </inputEntry>
+        <inputEntry id="Cover_rule1_r1c2">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="Cover_rule1_r1c3">
+          <text>-</text>
+        </inputEntry>
+        <outputEntry id="Cover_rule1_r1c4">
+          <text>false</text>
+        </outputEntry>
+        <outputEntry id="Cover_rule1_r1c5">
+          <text>&quot;Policy lapsed&quot;</text>
+        </outputEntry>
+      </rule>
+      <rule id="Cover_rule2">
+        <inputEntry id="Cover_rule2_r2c1">
+          <text>&quot;active&quot;</text>
+        </inputEntry>
+        <inputEntry id="Cover_rule2_r2c2">
+          <text>&quot;racing&quot;</text>
+        </inputEntry>
+        <inputEntry id="Cover_rule2_r2c3">
+          <text>-</text>
+        </inputEntry>
+        <outputEntry id="Cover_rule2_r2c4">
+          <text>false</text>
+        </outputEntry>
+        <outputEntry id="Cover_rule2_r2c5">
+          <text>&quot;Excluded use&quot;</text>
+        </outputEntry>
+      </rule>
+      <rule id="Cover_rule3">
+        <inputEntry id="Cover_rule3_r3c1">
+          <text>&quot;active&quot;</text>
+        </inputEntry>
+        <inputEntry id="Cover_rule3_r3c2">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="Cover_rule3_r3c3">
+          <text>&lt; 18</text>
+        </inputEntry>
+        <outputEntry id="Cover_rule3_r3c4">
+          <text>false</text>
+        </outputEntry>
+        <outputEntry id="Cover_rule3_r3c5">
+          <text>&quot;Unlicensed driver&quot;</text>
+        </outputEntry>
+      </rule>
+      <rule id="Cover_rule4">
+        <inputEntry id="Cover_rule4_r4c1">
+          <text>&quot;active&quot;</text>
+        </inputEntry>
+        <inputEntry id="Cover_rule4_r4c2">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="Cover_rule4_r4c3">
+          <text>-</text>
+        </inputEntry>
+        <outputEntry id="Cover_rule4_r4c4">
+          <text>true</text>
+        </outputEntry>
+        <outputEntry id="Cover_rule4_r4c5">
+          <text>&quot;Standard cover&quot;</text>
+        </outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+  <dmndi:DMNDI>
+    <dmndi:DMNDiagram id="DMNDiagram_1">
+      <dmndi:DMNShape id="Policy_di" dmnElementRef="Policy">
+        <dc:Bounds x="40" y="35" width="150" height="50" />
+      </dmndi:DMNShape>
+      <dmndi:DMNShape id="Damage_di" dmnElementRef="Damage">
+        <dc:Bounds x="40" y="155" width="150" height="50" />
+      </dmndi:DMNShape>
+      <dmndi:DMNShape id="Terms_di" dmnElementRef="Terms">
+        <dc:Bounds x="40" y="268" width="150" height="64" />
+      </dmndi:DMNShape>
+      <dmndi:DMNShape id="Cover_di" dmnElementRef="Cover">
+        <dc:Bounds x="250" y="25" width="160" height="70" />
+      </dmndi:DMNShape>
+      <dmndi:DMNEdge id="Flow_1_di" dmnElementRef="Flow_1">
+        <di:waypoint x="190" y="60" />
+        <di:waypoint x="250" y="60" />
+      </dmndi:DMNEdge>
+      <dmndi:DMNEdge id="Flow_2_di" dmnElementRef="Flow_2">
+        <di:waypoint x="190" y="180" />
+        <di:waypoint x="220" y="180" />
+        <di:waypoint x="220" y="60" />
+        <di:waypoint x="250" y="60" />
+      </dmndi:DMNEdge>
+      <dmndi:DMNEdge id="Flow_3_di" dmnElementRef="Flow_3">
+        <di:waypoint x="190" y="300" />
+        <di:waypoint x="220" y="300" />
+        <di:waypoint x="220" y="60" />
+        <di:waypoint x="250" y="60" />
+      </dmndi:DMNEdge>
+    </dmndi:DMNDiagram>
+  </dmndi:DMNDI>
+</definitions>

@@ -2,7 +2,7 @@
 
 [![Build and test](https://github.com/plasticparticle/swimlane/actions/workflows/ci.yml/badge.svg)](https://github.com/plasticparticle/swimlane/actions/workflows/ci.yml)
 
-![Swimlane showing a bike shop's order process with two pools](docs/screenshot.png)
+![Swimlane showing an insurer's claim process across three pools, with the project files, tabs, overview map, and properties panel](docs/screenshot.png)
 
 A native Linux app for drawing boxes and arrows, which the industry prefers
 to call "business process modelling". It opens BPMN 2.0 files, including the
