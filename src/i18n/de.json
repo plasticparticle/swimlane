@@ -204,6 +204,7 @@
     "one": "%n Verbindung lief schräg oder unter Formen und wurde neu geführt. Die Datei ändert sich erst beim Speichern.",
     "other": "%n Verbindungen liefen schräg oder unter Formen und wurden neu geführt. Die Datei ändert sich erst beim Speichern."
   },
+  "Arrange the model and draw a group around each decision with its inputs": "Das Modell anordnen und um jede Entscheidung mit ihren Eingaben eine Gruppe zeichnen",
   "Auto layout": "Auto-Layout",
   "Tidy up: arrange all shapes and flows automatically (Ctrl+L)": "Aufräumen: alle Formen und Verbindungen automatisch anordnen (Strg+L)",
   "Open project folder": "Projektordner öffnen",

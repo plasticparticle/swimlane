@@ -491,7 +491,7 @@ QRectF edgeLabelRect(const Edge &e) {
 QHash<QString, QRectF> edgeLabels(const Diagram &d) {
     QVector<QRectF> taken;
     for (const auto &n : d.nodes) {
-        if (n.hidden() || Types::isContainer(n.type) || n.type == "bpmn:group" || expanded(n))
+        if (n.hidden() || Types::isContainer(n.type) || Types::isGroup(n.type) || expanded(n))
             continue;
         taken << n.rect;
         const QRectF label = nodeLabelRect(n);
@@ -805,7 +805,7 @@ void paintNode(QPainter &p, const Diagram &d, const Node &n, const Style &base) 
         p.setBrush(Qt::NoBrush);
         p.drawPolyline(QPolygonF{QPointF(r.left() + 10, r.top()), r.topLeft(), r.bottomLeft(), QPointF(r.left() + 10, r.bottom())});
         text(p, r.adjusted(9, 2, -4, -2), n.name, font(12), s.muted, Qt::AlignLeft | Qt::AlignVCenter);
-    } else if (t == "bpmn:group") {
+    } else if (Types::isGroup(t)) {
         QPen line = pen(s.muted, 1.4);
         line.setDashPattern({6, 3, 1, 3});
         p.setPen(line);
@@ -1038,7 +1038,7 @@ void paint(QPainter &p, const Diagram &d, const Style &s, const QSet<QString> *h
         if (n.hidden())
             continue;
         const int rank = n.type == "bpmn:participant" ? 0 : n.type == "bpmn:lane" ? 1
-                       : (n.type == "bpmn:group" || expanded(n) || Types::isFrame(n.type)) ? 2 : n.type == "bpmn:boundaryEvent" ? 4 : 3;
+                       : (Types::isGroup(n.type) || expanded(n) || Types::isFrame(n.type)) ? 2 : n.type == "bpmn:boundaryEvent" ? 4 : 3;
         order.append({rank, depthOf(d, n), i});
     }
     std::stable_sort(order.begin(), order.end(), [](const Entry &a, const Entry &b) {

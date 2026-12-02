@@ -47,6 +47,7 @@ bool isActivity(const QString &type);
 bool isSubProcess(const QString &type);
 bool isContainer(const QString &type);   // pools and lanes
 bool isArtifact(const QString &type);
+bool isGroup(const QString &type);       // a dashed outline around what belongs together
 bool isFrame(const QString &type);       // a case or stage, which holds what is drawn in it
 QString family(const QString &type);     // bpmn, dmn, cmmn, or other    // annotations, groups, data
 bool isAuxEdge(const QString &type);     // edges that do not order the flow

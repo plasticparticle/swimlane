@@ -53,7 +53,7 @@ bool hugsBorder(const QVector<Border> &list, bool horizontal, double c, double l
 bool isObstacle(const Node &n) {
     // A case plan or a stage is a box around its items: connectors run
     // inside it and through its outline, never around it.
-    if (n.hidden() || Types::isContainer(n.type) || Types::isFrame(n.type) || n.type == "bpmn:group")
+    if (n.hidden() || Types::isContainer(n.type) || Types::isFrame(n.type) || Types::isGroup(n.type))
         return false;
     return !(Types::isSubProcess(n.type) && !n.props.value("collapsed").toBool() && n.rect.width() > 180);
 }

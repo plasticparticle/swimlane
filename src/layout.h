@@ -8,6 +8,9 @@ namespace Layout {
 // Lays the whole diagram out left to right: pools stacked, lanes as rows,
 // the flow in layers, long and backward edges in their own channels.
 void autoLayout(Diagram &diagram);
+// In a decision model: arranges it, then draws a group around every decision
+// and the inputs and knowledge that belong to it, unless one is there.
+void groupDecisions(Diagram &diagram);
 // Orthogonal route between two placed nodes, for edges drawn or moved by hand.
 // Gives a shape another size, its top left corner staying where it is.
 // What it would then cover moves out of the way, to the right or down, and

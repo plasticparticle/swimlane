@@ -954,29 +954,71 @@ private slots:
         QCOMPARE(later, ids);
     }
 
-    void decisionModelsAreArrangedFromTheBottomUp()
+    void decisionModelsKeepADecisionAndItsInputsTogether()
     {
         Diagram d;
         auto add = [](const char *id, const char *type) { return QJsonObject{{"op", "add"}, {"id", id}, {"type", type}, {"name", id}}; };
         auto link = [](const char *from, const char *to) { return QJsonObject{{"op", "connect"}, {"from", from}, {"to", to}}; };
         const QJsonArray ops{add("Final", "dmn:decision"), add("Risk", "dmn:decision"), add("Afford", "dmn:decision"),
-                             add("Score", "dmn:inputData"), add("Applicant", "dmn:inputData"), add("Policy", "dmn:knowledgeSource"),
-                             link("Risk", "Final"), link("Afford", "Final"), link("Score", "Risk"), link("Applicant", "Risk"),
-                             link("Applicant", "Afford"), link("Policy", "Final"), QJsonObject{{"op", "layout"}}};
+                             add("Score", "dmn:inputData"), add("History", "dmn:inputData"), add("Income", "dmn:inputData"),
+                             add("Policy", "dmn:knowledgeSource"),
+                             link("Risk", "Final"), link("Afford", "Final"), link("Score", "Risk"), link("History", "Risk"),
+                             link("Income", "Afford"), link("Policy", "Final"), QJsonObject{{"op", "layout"}, {"groups", true}}};
         QCOMPARE(Ops::apply(d, ops).applied, int(ops.size()));
         auto rect = [&](const char *id) { return d.node(id)->rect; };
-        // What is required stands below what requires it.
-        QVERIFY(rect("Final").bottom() < rect("Risk").top());
-        QVERIFY(rect("Final").bottom() < rect("Afford").top());
-        QVERIFY(rect("Risk").bottom() < rect("Score").top());
-        QVERIFY(rect("Afford").bottom() < rect("Applicant").top());
-        // The source of knowledge stands beside its decision, not in a row of its own.
-        QVERIFY(rect("Policy").left() > rect("Final").right());
-        QVERIFY(rect("Policy").intersects(QRectF(-1e6, rect("Final").top(), 2e6, rect("Final").height())));
-        for (const auto &a : d.nodes)
-            for (const auto &b : d.nodes)
-                QVERIFY2(a.id == b.id || !a.rect.intersects(b.rect), qPrintable(a.id + " on " + b.id));
+        // What is required stands left of what requires it, the inputs left
+        // of their own decision and level with it.
+        QVERIFY(rect("Risk").right() < rect("Final").left());
+        QVERIFY(rect("Afford").right() < rect("Final").left());
+        QCOMPARE(rect("Risk").left(), rect("Afford").left());
+        QVERIFY(rect("Score").right() < rect("Risk").left());
+        QVERIFY(rect("History").right() < rect("Risk").left());
+        QVERIFY(rect("Income").right() < rect("Afford").left());
+        QCOMPARE(rect("Income").center().y(), rect("Afford").center().y());
+        // Risk with its two inputs comes before Afford with its one.
+        QVERIFY(std::max(rect("History").bottom(), rect("Risk").bottom()) < std::min(rect("Income").top(), rect("Afford").top()));
+        // The source of knowledge stands right above its decision.
+        QVERIFY(rect("Policy").bottom() < rect("Final").top());
+        QVERIFY(rect("Policy").left() < rect("Final").right() && rect("Policy").right() > rect("Final").left());
+        QVector<const Node *> groups, shapes;
+        for (const auto &n : d.nodes) (Types::isGroup(n.type) ? groups : shapes) << &n;
+        for (const Node *a : shapes)
+            for (const Node *b : shapes)
+                QVERIFY2(a == b || !a->rect.intersects(b->rect), qPrintable(a->id + " on " + b->id));
         for (const auto &e : d.edges) QVERIFY(e.points.size() >= 2);
+
+        // One group per decision with company, around exactly that company.
+        QCOMPARE(groups.size(), 3);
+        for (const Node *g : groups) {
+            QCOMPARE(g->type, QString("dmn:group"));
+            int held = 0;
+            for (const Node *n : shapes) {
+                const bool in = g->rect.contains(n->rect);
+                QVERIFY2(in || !g->rect.intersects(n->rect), qPrintable(n->id));
+                held += in;
+            }
+            QVERIFY(held >= 2);
+        }
+        for (const Node *a : groups)
+            for (const Node *b : groups) QVERIFY(a == b || !a->rect.intersects(b->rect));
+
+        // Groups are DMN's own artifact: they survive the file, and arranging
+        // again neither loses nor doubles them.
+        QString error;
+        const QByteArray xml = DmnIO::save(d, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(xml.indexOf("<group ") > xml.indexOf("<decision "));
+        Diagram again;
+        QVERIFY(DmnIO::load(xml, again, &error));
+        Layout::groupDecisions(again);
+        int count = 0;
+        for (const auto &n : again.nodes)
+            if (Types::isGroup(n.type)) {
+                ++count;
+                QVERIFY(n.rect.contains(again.node("Final")->rect) || n.rect.contains(again.node("Risk")->rect)
+                        || n.rect.contains(again.node("Afford")->rect));
+            }
+        QCOMPARE(count, 3);
     }
 
     void renamingAFileTakesItsTabAndVersionsAlong()

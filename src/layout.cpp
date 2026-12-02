@@ -411,7 +411,7 @@ void placeNew(Diagram &d, const QStringList &ids) {
         for (int guard = 0; guard < 60; ++guard) {
             bool clash = false;
             for (const auto &o : d.nodes) {
-                if (o.id == id || o.hidden() || pending.contains(o.id) || Types::isContainer(o.type) || o.type == "bpmn:group"
+                if (o.id == id || o.hidden() || pending.contains(o.id) || Types::isContainer(o.type) || Types::isGroup(o.type)
                     || (Types::isSubProcess(o.type) && !o.props.value("collapsed").toBool() && o.id == n->parent))
                     continue;
                 if (o.rect.adjusted(-15, -15, 15, 15).intersects(n->rect)) {
@@ -597,7 +597,7 @@ static QVector<int> unreadable(const Diagram &d) {
             }
             const QRectF line = QRectF(a, b).normalized().adjusted(-0.5, -0.5, 0.5, 0.5);
             for (const auto &n : d.nodes) {
-                if (n.hidden() || Types::isContainer(n.type) || n.type == "bpmn:group" || n.id == e.source || n.id == e.target)
+                if (n.hidden() || Types::isContainer(n.type) || Types::isGroup(n.type) || n.id == e.source || n.id == e.target)
                     continue;
                 if (Types::isSubProcess(n.type) && !n.props.value("collapsed").toBool() && n.rect.width() > 180)
                     continue;
@@ -790,135 +790,228 @@ static void layoutCase(Diagram &d) {
     rerouteAll(d);
 }
 
-// A decision model reads from the bottom up: the decision everything leads to
-// stands on top, what it requires in the rows below, the input data lowest.
-// Knowledge sources and knowledge models stand beside the decision they
-// serve. Rows are as tall as their tallest shape, so a decision that shows
-// its table has the room it needs.
-static void layoutDecisions(Diagram &d) {
-    QVector<int> all;
-    for (int i = 0; i < d.nodes.size(); ++i)
-        if (!d.nodes[i].hidden()) all << i;
-    auto side = [&](int i) { return d.nodes[i].type == "dmn:knowledgeSource" || d.nodes[i].type == "dmn:businessKnowledgeModel"; };
-    QHash<QString, int> at;
-    for (int i : all) at[d.nodes[i].id] = i;
+// How the shapes of a decision model belong together. Every decision has a
+// column: what it requires stands in the columns to its left. Everything
+// else (input data, knowledge sources, knowledge models) keeps to one
+// decision, its host, and is drawn right beside it.
+struct Requirements {
+    QVector<int> shapes, decisions;   // decisions in reading order, top to bottom
     QHash<int, QVector<int>> needs, serves;
+    QHash<int, int> column, host;
+    QHash<int, QVector<int>> company; // a decision's inputs, knowledge sources and models
+    QVector<int> loose;
+    int columns = 0;
+};
+
+static Requirements requirementsOf(const Diagram &d) {
+    Requirements q;
+    QHash<QString, int> at;
+    for (int i = 0; i < d.nodes.size(); ++i)
+        if (!d.nodes[i].hidden() && !Types::isGroup(d.nodes[i].type)) {
+            q.shapes << i;
+            at[d.nodes[i].id] = i;
+        }
+    auto decision = [&](int i) { return d.nodes[i].type == "dmn:decision"; };
     for (const auto &e : d.edges) {
         if (!at.contains(e.source) || !at.contains(e.target) || e.source == e.target) continue;
-        serves[at[e.source]] << at[e.target];
-        needs[at[e.target]] << at[e.source];
+        q.serves[at[e.source]] << at[e.target];
+        q.needs[at[e.target]] << at[e.source];
     }
-    // The row of a shape: one below the lowest thing that requires it.
-    QHash<int, int> row, state;
+    // How far a decision is from the one everything leads to.
+    QHash<int, int> far, state;
     std::function<int(int)> depth = [&](int i) {
-        if (state.value(i) == 2) return row.value(i);
+        if (state.value(i) == 2) return far.value(i);
         if (state.value(i) == 1) return 0;
         state[i] = 1;
         int deepest = -1;
-        for (int target : serves.value(i))
-            if (!side(target)) deepest = std::max(deepest, depth(target));
+        for (int target : q.serves.value(i))
+            if (decision(target)) deepest = std::max(deepest, depth(target));
         state[i] = 2;
-        return row[i] = deepest + 1;
+        return far[i] = deepest + 1;
     };
-    for (int i : all)
-        if (!side(i)) depth(i);
-    // Beside the first decision it serves; one that serves nothing, on top.
-    QHash<int, int> host;
-    for (int i : all) {
-        if (!side(i)) continue;
-        int first = -1;
-        for (int target : serves.value(i))
-            if (!side(target)) { first = target; break; }
-        host[i] = first;
-        row[i] = first < 0 ? 0 : row.value(first);
+    int deepest = 0;
+    for (int i : q.shapes)
+        if (decision(i)) deepest = std::max(deepest, depth(i));
+    q.columns = deepest + 1;
+    // Reading order: a decision's requirements in the order it names them,
+    // so the lines between two columns cross as little as possible.
+    QSet<int> seen;
+    QHash<int, int> rank;
+    std::function<void(int)> visit = [&](int i) {
+        if (seen.contains(i)) return;
+        seen.insert(i);
+        rank[i] = q.decisions.size();
+        q.decisions << i;
+        q.column[i] = deepest - far.value(i);
+        for (int source : q.needs.value(i))
+            if (decision(source)) visit(source);
+    };
+    for (int i : q.shapes)
+        if (decision(i) && far.value(i) == 0) visit(i);
+    for (int i : q.shapes)
+        if (decision(i)) visit(i);
+    // The host: the decision a shape leads to. With several, the leftmost,
+    // where the reader meets it first.
+    std::function<int(int, int)> hostOf = [&](int i, int guard) {
+        int best = -1;
+        for (int target : q.serves.value(i))
+            if (decision(target) && (best < 0 || q.column[target] < q.column[best]
+                                     || (q.column[target] == q.column[best] && rank[target] < rank[best])))
+                best = target;
+        if (best >= 0 || guard > 20) return best;
+        for (int target : q.serves.value(i))
+            if (const int through = hostOf(target, guard + 1); through >= 0) return through;
+        return -1;
+    };
+    for (int i : q.shapes) {
+        if (decision(i)) continue;
+        const int h = hostOf(i, 0);
+        q.host[i] = h;
+        if (h < 0) q.loose << i;
+        else q.company[h] << i;
     }
-    int rows = 0;
-    for (int i : all) rows = std::max(rows, row.value(i) + 1);
-    QVector<QVector<int>> order(rows);
-    for (int i : all)
-        if (!side(i)) order[row.value(i)] << i;
+    return q;
+}
 
-    // Left to right so that lines cross as little as a few passes manage:
-    // each shape under the middle of what it leads to, then the other way.
-    QHash<int, double> place;
-    auto number = [&](int r) { for (int k = 0; k < order[r].size(); ++k) place[order[r][k]] = k; };
-    for (int r = 0; r < rows; ++r) number(r);
-    auto sortBy = [&](int r, const QHash<int, QVector<int>> &links) {
-        QHash<int, double> wish;
-        for (int i : order[r]) {
+// A decision model reads from left to right. Each decision stands with its
+// own input data in a column to its left and its knowledge sources above it,
+// so the eye takes the lot as one. The decisions it requires come as such
+// bundles in the column before, and the one everything leads to ends up on
+// the right. A group goes on surrounding what it surrounded.
+static void layoutDecisions(Diagram &d) {
+    const Requirements q = requirementsOf(d);
+    QHash<int, QVector<int>> members;
+    for (int g = 0; g < d.nodes.size(); ++g)
+        if (Types::isGroup(d.nodes[g].type) && !d.nodes[g].hidden())
+            for (int i : q.shapes)
+                if (d.nodes[g].rect.contains(d.nodes[i].rect.center())) members[g] << i;
+
+    auto knowledge = [&](int i) { return d.nodes[i].type != "dmn:inputData"; };
+    const double between = 22, toDecision = 90, above = 46, beside = 30;
+    struct Bundle { int decision; QSizeF size; double decisionLeft, middle; QHash<int, QPointF> spot; };
+    QHash<int, Bundle> bundles;
+    for (int i : q.decisions) {
+        Bundle b;
+        b.decision = i;
+        QVector<int> inputs, sources;
+        for (int s : q.company.value(i)) (knowledge(s) ? sources : inputs) << s;
+        double inWide = 0, inTall = -between, srcWide = -beside, srcTall = 0;
+        for (int s : inputs) {
+            inWide = std::max(inWide, d.nodes[s].rect.width());
+            inTall += d.nodes[s].rect.height() + between;
+        }
+        for (int s : sources) {
+            srcWide += d.nodes[s].rect.width() + beside;
+            srcTall = std::max(srcTall, d.nodes[s].rect.height());
+        }
+        const QSizeF own = d.nodes[i].rect.size();
+        b.decisionLeft = inputs.isEmpty() ? 0 : inWide + toDecision;
+        const double head = sources.isEmpty() ? 0 : srcTall + above;
+        b.middle = std::max(inputs.isEmpty() ? 0 : inTall / 2, head + own.height() / 2);
+        double y = b.middle - inTall / 2;
+        for (int s : inputs) {
+            b.spot[s] = QPointF((inWide - d.nodes[s].rect.width()) / 2, y);
+            y += d.nodes[s].rect.height() + between;
+        }
+        const double top = b.middle - own.height() / 2;
+        b.spot[i] = QPointF(b.decisionLeft, top);
+        double x = b.decisionLeft + std::max(0.0, (own.width() - srcWide) / 2);
+        for (int s : sources) {
+            b.spot[s] = QPointF(x, top - above - d.nodes[s].rect.height());
+            x += d.nodes[s].rect.width() + beside;
+        }
+        b.size = QSizeF(b.decisionLeft + std::max(own.width(), sources.isEmpty() ? 0 : srcWide),
+                        std::max(b.middle + (inputs.isEmpty() ? 0 : inTall / 2), top + own.height()));
+        bundles[i] = b;
+    }
+
+    // Column by column from the left: a bundle level with the decisions it
+    // requires, as far as the one above leaves room. The decisions of one
+    // column stand in line.
+    const double columnGap = 130, bundleGap = 76;
+    QHash<int, double> middleOf;
+    double x = 0, bottom = 0;
+    for (int c = 0; c < q.columns; ++c) {
+        double lead = 0, tail = 0;
+        for (int i : q.decisions) {
+            if (q.column.value(i) != c) continue;
+            lead = std::max(lead, bundles[i].decisionLeft);
+            tail = std::max(tail, bundles[i].size.width() - bundles[i].decisionLeft);
+        }
+        double y = 0;
+        for (int i : q.decisions) {
+            if (q.column.value(i) != c) continue;
+            const Bundle &b = bundles[i];
             double sum = 0;
             int count = 0;
-            for (int other : links.value(i))
-                if (!side(other) && row.value(other) != r) { sum += place.value(other); ++count; }
-            wish[i] = count ? sum / count : place.value(i);
+            for (int source : q.needs.value(i))
+                if (middleOf.contains(source)) { sum += middleOf[source]; ++count; }
+            const double top = std::max(y, count ? sum / count - b.middle : y);
+            for (auto it = b.spot.begin(); it != b.spot.end(); ++it)
+                d.nodes[it.key()].rect.moveTo(std::round(x + lead - b.decisionLeft + it.value().x()), std::round(top + it.value().y()));
+            middleOf[i] = top + b.middle;
+            y = top + b.size.height() + bundleGap;
+            bottom = std::max(bottom, y - bundleGap);
         }
-        std::stable_sort(order[r].begin(), order[r].end(), [&](int a, int b) { return wish[a] < wish[b]; });
-        number(r);
-    };
-    for (int pass = 0; pass < 4; ++pass) {
-        for (int r = 1; r < rows; ++r) sortBy(r, serves);
-        for (int r = rows - 2; r >= 0; --r) sortBy(r, needs);
+        x += lead + tail + columnGap;
     }
-    // The last word goes downwards: the top row is where reading starts.
-    for (int r = 1; r < rows; ++r) sortBy(r, serves);
-    // The side shapes take their place right of their decision.
-    for (int r = 0; r < rows; ++r) {
-        QVector<int> with;
-        for (int i : order[r]) {
-            with << i;
-            for (int s : all)
-                if (side(s) && host.value(s) == i) with << s;
-        }
-        if (r == 0)
-            for (int s : all)
-                if (side(s) && host.value(s) < 0) with << s;
-        order[r] = with;
+    // What leads to no decision: in a row underneath.
+    double lx = 0;
+    QVector<int> last = q.loose;
+    for (auto it = members.begin(); it != members.end(); ++it) {
+        if (it.value().isEmpty()) continue;
+        QRectF around;
+        for (int i : it.value()) around |= d.nodes[i].rect;
+        const double pad = 14;
+        d.nodes[it.key()].rect = around.adjusted(-pad, d.nodes[it.key()].name.trimmed().isEmpty() ? -pad : -pad - 18, pad, pad);
     }
-
-    const double across = 60, down = 90;
-    double y = 40;
-    QHash<int, double> middle;
-    for (int r = 0; r < rows; ++r) {
-        double tall = 0;
-        for (int i : order[r]) tall = std::max(tall, d.nodes[i].rect.height());
-        // Under the middle of what each shape leads to, as far as its
-        // neighbours leave room; then the whole row evens out the rest.
-        double x = -1e9, off = 0;
-        int counted = 0;
-        QVector<double> lefts;
-        for (int i : order[r]) {
-            const Node &n = d.nodes[i];
-            double sum = 0;
-            int count = 0;
-            for (int target : serves.value(i))
-                if (middle.contains(target)) { sum += middle[target]; ++count; }
-            const bool rides = side(i) && host.value(i) >= 0;
-            const double wish = count && !rides ? sum / count - n.rect.width() / 2 : x;
-            const double left = std::max(wish, x);
-            lefts << left;
-            if (count && !rides) { off += wish - left; ++counted; }
-            x = left + n.rect.width() + across;
-        }
-        const double shift = counted ? off / counted : 0;
-        for (int k = 0; k < order[r].size(); ++k) {
-            Node &n = d.nodes[order[r][k]];
-            double left = lefts[k] + shift;
-            if (r == 0 && lefts[0] < -1e8) left = lefts[k] - lefts[0];
-            n.rect.moveTo(std::round(left), std::round(y + (tall - n.rect.height()) / 2));
-            middle[order[r][k]] = n.rect.center().x();
-        }
-        y += tall + down;
+    for (int g = 0; g < d.nodes.size(); ++g)
+        if (Types::isGroup(d.nodes[g].type) && !d.nodes[g].hidden() && members.value(g).isEmpty()) last << g;
+    for (int i : last) {
+        d.nodes[i].rect.moveTo(lx, bottom + (q.decisions.isEmpty() ? 0 : bundleGap));
+        lx += d.nodes[i].rect.width() + 40;
     }
-    // Nothing off the left edge, and no stale way back for unfolded tables:
-    // their old neighbours stand elsewhere now.
-    double leftmost = 1e9;
-    for (int i : all) leftmost = std::min(leftmost, d.nodes[i].rect.left());
-    for (int i : all) {
-        d.nodes[i].rect.translate(40 - leftmost, 0);
-        d.nodes[i].props.remove("_folded");
+    // Away from the edge, and no stale way back for unfolded tables: their
+    // old neighbours stand elsewhere now.
+    QRectF all;
+    for (const auto &n : d.nodes)
+        if (!n.hidden()) all |= n.rect;
+    for (auto &n : d.nodes) {
+        if (n.hidden()) continue;
+        n.rect.translate(40 - all.left(), 40 - all.top());
+        n.props.remove("_folded");
     }
     for (auto &e : d.edges) e.points.clear();
     rerouteAll(d);
+}
+
+static bool decisionsOnly(const Diagram &d) {
+    bool decisions = false, others = false;
+    for (const auto &n : d.nodes) {
+        if (n.hidden()) continue;
+        (n.type.startsWith("dmn:") ? decisions : others) = true;
+    }
+    return decisions && !others;
+}
+
+void groupDecisions(Diagram &d) {
+    if (!decisionsOnly(d)) return;
+    autoLayout(d);
+    const Requirements q = requirementsOf(d);
+    for (int i : q.decisions) {
+        if (q.company.value(i).isEmpty()) continue;
+        bool framed = false;
+        for (const auto &n : d.nodes)
+            framed |= Types::isGroup(n.type) && !n.hidden() && n.rect.contains(d.nodes[i].rect.center());
+        if (framed) continue;
+        QRectF around = d.nodes[i].rect;
+        for (int s : q.company.value(i)) around |= d.nodes[s].rect;
+        Node group;
+        group.id = d.freshId("Group");
+        group.type = "dmn:group";
+        group.rect = around.adjusted(-14, -14, 14, 14);
+        d.nodes << group;
+    }
 }
 
 void autoLayout(Diagram &d) {
@@ -963,12 +1056,7 @@ void autoLayout(Diagram &d) {
         layoutCase(d);
         return;
     }
-    bool decisions = false, others = false;
-    for (const auto &n : d.nodes) {
-        if (n.hidden()) continue;
-        (n.type.startsWith("dmn:") ? decisions : others) = true;
-    }
-    if (decisions && !others) {
+    if (decisionsOnly(d)) {
         layoutDecisions(d);
         return;
     }

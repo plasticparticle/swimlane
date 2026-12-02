@@ -13,7 +13,7 @@
 namespace {
 
 bool wideOpen(const Node &n) {
-    return n.type == "bpmn:group" || Types::isFrame(n.type)
+    return Types::isGroup(n.type) || Types::isFrame(n.type)
         || (Types::isSubProcess(n.type) && !n.props.value("collapsed").toBool() && n.rect.width() > 180);
 }
 
@@ -854,7 +854,7 @@ void ShapeIcon::paint(QPainter *p) {
     // Pools and lanes are far wider than a button; a short piece stands in.
     QSizeF size(info->w, info->h);
     if (Types::isContainer(m_type)) size = QSizeF(150, m_type == "bpmn:lane" ? 70 : 96);
-    if (m_type == "bpmn:group") size = QSizeF(140, 96);
+    if (Types::isGroup(m_type)) size = QSizeF(140, 96);
     if (m_type == "bpmn:textAnnotation") { size = QSizeF(70, 40); n.name = "Abc"; }
     if (m_type == "bpmn:sticker") { size = QSizeF(62, 50); Types::normalize(n.type, n.props); }
     // Smaller than life, so the markers that tell activities apart show.

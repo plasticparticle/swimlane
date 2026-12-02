@@ -58,7 +58,7 @@ namespace Ops {
 
 Result apply(Diagram &d, const QJsonArray &ops) {
     Result result;
-    bool layout = false;
+    bool layout = false, groups = false;
     int visibleBefore = 0;
     for (const auto &n : d.nodes) visibleBefore += !n.hidden();
     QStringList unplaced, newEdges, refold;
@@ -73,6 +73,7 @@ Result apply(Diagram &d, const QJsonArray &ops) {
         const QString id = o.value("id").toString();
         if (op == "layout") {
             layout = true;
+            groups |= o.value("groups").toBool();
         } else if (op == "clear") {
             d.nodes.clear();
             d.edges.clear();
@@ -213,7 +214,8 @@ Result apply(Diagram &d, const QJsonArray &ops) {
         layout |= n && (Types::isFrame(n->type) || (parent && Types::isFrame(parent->type)));
     }
     if (layout || (visibleBefore == 0 && !unplaced.isEmpty())) {
-        Layout::autoLayout(d);
+        if (groups) Layout::groupDecisions(d);
+        else Layout::autoLayout(d);
     } else {
         Layout::placeNew(d, unplaced);
         for (auto &e : d.edges)
@@ -286,7 +288,8 @@ QString spec() {
         "  {\"op\":\"delete\",\"id\":\"Task_Old\"}\n"
         "  {\"op\":\"color\",\"name\":\"Urgent\",\"value\":\"#E5534B\"}   adds a palette colour, or changes the one of that name; "
         "\"remove\":true deletes it\n"
-        "  {\"op\":\"layout\"}   re-arranges the whole diagram\n"
+        "  {\"op\":\"layout\"}   re-arranges the whole diagram; in a decision model, \"groups\":true also draws a\n"
+        "                    group (dmn:group) around each decision with its inputs and knowledge sources\n"
         "  {\"op\":\"clear\"}    removes everything, to start a new diagram\n"
         "Rules: ids are unique, without spaces. `parent` is the id of a lane, pool (bpmn:participant) or sub-process; "
         "create pools and lanes before what goes in them (a lane's parent is its pool). Leave out coordinates: "

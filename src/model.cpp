@@ -71,6 +71,7 @@ const QVector<TypeInfo> kTypes = {
     T("dmn:inputData", "Input data", "Decision requirements", 150, 50),
     T("dmn:businessKnowledgeModel", "Business knowledge", "Decision requirements", 160, 60),
     T("dmn:knowledgeSource", "Knowledge source", "Decision requirements", 150, 64),
+    T("dmn:group", "Group", "Decision requirements", 300, 200),
 
     T("cmmn:casePlan", "Case", "Case model", 520, 320),
     T("cmmn:stage", "Stage", "Case model", 320, 200),
@@ -131,9 +132,10 @@ bool isActivity(const QString &type) {
 }
 bool isContainer(const QString &type) { return type == "bpmn:participant" || type == "bpmn:lane"; }
 bool isArtifact(const QString &type) {
-    return type == "bpmn:textAnnotation" || type == "bpmn:group" || type == "bpmn:dataObjectReference"
+    return type == "bpmn:textAnnotation" || isGroup(type) || type == "bpmn:dataObjectReference"
         || type == "bpmn:dataStoreReference";
 }
+bool isGroup(const QString &type) { return type == "bpmn:group" || type == "dmn:group"; }
 bool isFrame(const QString &type) { return type == "cmmn:casePlan" || type == "cmmn:stage"; }
 QString family(const QString &type) {
     const QString prefix = type.section(':', 0, 0);

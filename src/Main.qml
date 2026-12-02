@@ -511,6 +511,7 @@ ApplicationWindow {
                     }
                     Rectangle { width: 1; height: 20; color: ui.border; Layout.leftMargin: 6; Layout.rightMargin: 6 }
                     BarButton { text: qsTr("Auto layout"); tip: qsTr("Tidy up: arrange all shapes and flows automatically (Ctrl+L)"); enabled: !doc.empty; onClicked: doc.autoLayout() }
+                    BarButton { visible: doc.decisionModel; text: qsTr("Group"); tip: qsTr("Arrange the model and draw a group around each decision with its inputs"); onClicked: doc.groupDecisions() }
                     BarButton { visible: win.width >= 1120; text: qsTr("Search"); tip: qsTr("Find elements by name, notes, data, label, or colour (Ctrl+F)"); enabled: !doc.empty; active: win.searchVisible; onClicked: win.searchVisible ? win.closeSearch() : win.openSearch() }
                     Item { Layout.fillWidth: true }
                     BarButton { visible: win.width >= 1100; text: "−"; tip: qsTr("Zoom out"); onClicked: canvas.zoomBy(0.8) }

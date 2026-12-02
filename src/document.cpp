@@ -1215,6 +1215,21 @@ void Document::autoLayout() {
     emit loaded();
 }
 
+void Document::groupDecisions() {
+    if (!decisionModel())
+        return;
+    push();
+    Layout::groupDecisions(m_diagram);
+    touch();
+    emit loaded();
+}
+
+bool Document::decisionModel() const {
+    for (const auto &n : m_diagram.nodes)
+        if (!n.type.startsWith("dmn:")) return false;
+    return !m_diagram.nodes.isEmpty();
+}
+
 void Document::rerouteFlows() {
     if (m_diagram.edges.isEmpty())
         return;

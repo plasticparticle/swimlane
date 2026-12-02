@@ -176,7 +176,7 @@ bool load(const QByteArray &xml, Diagram &d, QString *error) {
     const int colon = root.tagName().indexOf(':');
     static const QHash<QString, QString> kinds{{"decision", "dmn:decision"}, {"inputData", "dmn:inputData"},
                                                {"businessKnowledgeModel", "dmn:businessKnowledgeModel"},
-                                               {"knowledgeSource", "dmn:knowledgeSource"}};
+                                               {"knowledgeSource", "dmn:knowledgeSource"}, {"group", "dmn:group"}};
     for (auto el = root.firstChildElement(); !el.isNull(); el = el.nextSiblingElement()) {
         const QString type = kinds.value(local(el.tagName()));
         if (type.isEmpty() || el.attribute("id").isEmpty()) {
@@ -306,7 +306,13 @@ QByteArray save(const Diagram &d, QString *error) {
     static const QHash<QString, QString> required{{"dmn:decision", "requiredDecision"}, {"dmn:inputData", "requiredInput"},
                                                   {"dmn:businessKnowledgeModel", "requiredKnowledge"},
                                                   {"dmn:knowledgeSource", "requiredAuthority"}};
-    for (const auto &n : d.nodes) {
+    // The schema wants artifacts such as groups after what they surround.
+    QVector<const Node *> written;
+    for (const bool groups : {false, true})
+        for (const auto &n : d.nodes)
+            if (Types::isGroup(n.type) == groups) written << &n;
+    for (const Node *each : written) {
+        const Node &n = *each;
         const QString tag = n.type.mid(4);
         const QVariantList raw = n.props.value("_xml").toList();
         out += "  <" + p + tag + " id=\"" + esc(n.id) + "\" name=\"" + esc(n.name) + "\"" + attrText(n.props.value("_attrs").toMap()) + ">\n";

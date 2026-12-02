@@ -17,6 +17,7 @@ class Document : public QObject {
     Q_PROPERTY(QString filePath READ filePath NOTIFY changed)
     Q_PROPERTY(bool dirty READ dirty NOTIFY changed)
     Q_PROPERTY(bool empty READ empty NOTIFY changed)
+    Q_PROPERTY(bool decisionModel READ decisionModel NOTIFY changed)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY changed)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY changed)
     Q_PROPERTY(int revision READ revision NOTIFY changed)
@@ -48,6 +49,7 @@ public:
     QString filePath() const { return m_path; }
     bool dirty() const { return m_dirty; }
     bool empty() const { return m_diagram.nodes.isEmpty(); }
+    bool decisionModel() const;
     bool canUndo() const { return !m_undo.isEmpty(); }
     bool canRedo() const { return !m_redo.isEmpty(); }
     int revision() const { return m_revision; }
@@ -133,6 +135,7 @@ public:
     Q_INVOKABLE void copy();
     Q_INVOKABLE void paste(double x, double y);
     Q_INVOKABLE void autoLayout();
+    Q_INVOKABLE void groupDecisions();
     Q_INVOKABLE void resetRoute(const QString &edgeId);
     // Opens a sub-process up to show its steps, or closes it again.
     Q_INVOKABLE void setCollapsed(const QString &id, bool collapsed);

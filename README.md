@@ -317,10 +317,19 @@ been notified.
 
 Both notations are also in the shape palette, to draw from scratch.
 
-**Auto layout** arranges a decision model the way they are usually read:
-the decision everything leads to on top, what it requires in the rows
-below, input data lowest, and knowledge sources beside the decision they
-serve. Rows make room for decisions that show their table.
+**Auto layout** arranges a decision model from left to right, and keeps
+together what belongs together: every decision stands with its own input
+data in a column to its left and its knowledge sources above it. The
+decisions it requires come as such bundles in the column before, and the
+decision everything leads to ends up on the right. Decisions that show
+their table get the room they need.
+
+**Group**, next to Auto layout in a decision model, also draws a dashed
+outline around each decision and its inputs. That outline is DMN's own
+Group artifact (since DMN 1.2), so it is saved in the `.dmn` file and other
+tools show it too. Groups are in the shape palette as well, can carry a
+name, and Auto layout keeps each one around what it surrounded. From the
+command line: `{"op":"layout","groups":true}`.
 
 **Auto layout** knows that a case model is boxes in boxes: every stage is
 drawn around its own steps, the case plan around its stages, and what a
