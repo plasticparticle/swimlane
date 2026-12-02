@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QObject>
 #include <QProcess>
 #include <QVariantList>
@@ -18,6 +19,11 @@ class Assistant : public QObject {
     Q_PROPERTY(QString provider READ provider WRITE setProvider NOTIFY providerChanged)
     Q_PROPERTY(bool available READ available NOTIFY providerChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    // While an answer is on its way: what the tool has done so far (files
+    // read, searches, its thoughts where the tool hands them out) and the
+    // answer as far as it is written.
+    Q_PROPERTY(QStringList steps READ steps NOTIFY progressChanged)
+    Q_PROPERTY(QString draft READ draft NOTIFY progressChanged)
 
 public:
     explicit Assistant(Document *document, QObject *parent = nullptr);
@@ -36,6 +42,10 @@ public:
     void setProvider(const QString &provider);
     bool available() const;
     bool busy() const { return m_process.state() != QProcess::NotRunning; }
+    QStringList steps() const { return m_steps; }
+    QString draft() const;
+    // Takes what the tool printed, in whatever pieces it arrives.
+    void feed(const QByteArray &output);
 
     Q_INVOKABLE void send(const QString &text);
     Q_INVOKABLE void stop();
@@ -52,9 +62,10 @@ signals:
     void providersChanged();
     void providerChanged();
     void busyChanged();
+    void progressChanged();
 
 private:
-    void append(const QString &role, const QString &text, const QString &note = {});
+    void append(const QString &role, const QString &text, const QString &note = {}, const QStringList &steps = {});
     void finished(int code, QProcess::ExitStatus status);
     QString chatFile() const;
     void store() const;
@@ -67,4 +78,12 @@ private:
     QString m_provider;
     QProcess m_process;
     bool m_stopped = false;
+    void event(const QJsonObject &event);
+    void step(const QString &text);
+    // The run in progress: whether its output is a stream of events, the
+    // part of a line not yet complete, and what came of it so far.
+    bool m_streaming = false, m_answered = false, m_failed = false;
+    QByteArray m_pending;
+    QStringList m_steps;
+    QString m_draft, m_thought, m_answer;
 };

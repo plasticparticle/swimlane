@@ -50,5 +50,13 @@
   "Show the %n rule(s)…": {
     "one": "Show the %n rule…",
     "other": "Show the %n rules…"
+  },
+  "Show how it got there (%n step(s))": {
+    "one": "Show how it got there (%n step)",
+    "other": "Show how it got there (%n steps)"
+  },
+  "%n second(s)": {
+    "one": "%n second",
+    "other": "%n seconds"
   }
 }

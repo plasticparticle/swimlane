@@ -87,6 +87,42 @@ Item {
                         y: 9
                         width: bubble.width - 24
                         spacing: 6
+                        // How the answer came about, folded away until asked for.
+                        Text {
+                            id: trail
+                            property bool open: false
+                            readonly property var steps: row.modelData.steps || []
+                            visible: steps.length > 0
+                            width: parent.width
+                            text: (open ? "▾  " : "▸  ") + (open ? qsTr("Hide the steps") : qsTr("Show how it got there (%n step(s))", "", steps.length))
+                            color: trailArea.containsMouse ? ui.text : ui.muted
+                            font.pixelSize: 11
+                            MouseArea {
+                                id: trailArea
+                                anchors.fill: parent
+                                anchors.margins: -4
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: trail.open = !trail.open
+                            }
+                        }
+                        Column {
+                            visible: trail.open
+                            width: parent.width
+                            spacing: 4
+                            Repeater {
+                                model: trail.open ? trail.steps : []
+                                Row {
+                                    required property string modelData
+                                    required property int index
+                                    width: parent.width
+                                    spacing: 6
+                                    Text { width: 14; text: (index + 1).toLocaleString(Qt.locale(), 'f', 0); color: ui.faint; font.pixelSize: 11; horizontalAlignment: Text.AlignRight }
+                                    Text { width: parent.width - 20; text: modelData; color: ui.muted; font.pixelSize: 11; wrapMode: Text.Wrap }
+                                }
+                            }
+                            Rectangle { width: parent.width; height: 1; color: ui.border }
+                        }
                         TextEdit {
                             id: body
                             width: parent.width
@@ -160,13 +196,71 @@ Item {
             }
         }
 
+        // While it works: each step as it happens, and the answer as it
+        // is being written, so the wait can be read instead of sat through.
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(240, live.contentHeight + 16)
+            visible: assistant.busy && (assistant.steps.length > 0 || assistant.draft !== "")
+            radius: Math.min(8, theme.radius + 4)
+            color: ui.cell
+            border.color: ui.border
+            clip: true
+            Flickable {
+                id: live
+                anchors.fill: parent
+                anchors.margins: 8
+                contentHeight: liveColumn.height
+                clip: true
+                onContentHeightChanged: contentY = Math.max(0, contentHeight - height)
+                Column {
+                    id: liveColumn
+                    width: live.width
+                    spacing: 4
+                    Repeater {
+                        model: assistant.steps
+                        Row {
+                            required property string modelData
+                            width: liveColumn.width
+                            spacing: 6
+                            Text { text: "·"; color: ui.accentText; font.pixelSize: 11 }
+                            Text { width: parent.width - 14; text: modelData; color: ui.muted; font.pixelSize: 11; wrapMode: Text.Wrap }
+                        }
+                    }
+                    Text {
+                        visible: assistant.draft !== ""
+                        width: liveColumn.width
+                        text: assistant.draft
+                        textFormat: Text.PlainText
+                        color: ui.soft
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+        }
         RowLayout {
             Layout.fillWidth: true
             visible: assistant.busy
             spacing: 8
             BusyIndicator { running: assistant.busy; implicitWidth: 22; implicitHeight: 22 }
-            Text { Layout.fillWidth: true; text: qsTr("Thinking…"); color: ui.muted; font.pixelSize: 12 }
+            Text {
+                Layout.fillWidth: true
+                text: (assistant.draft !== "" ? qsTr("Writing…") : assistant.steps.length > 0 ? qsTr("Working…") : qsTr("Thinking…"))
+                      + "  " + qsTr("%n second(s)", "", waited.seconds)
+                color: ui.muted
+                font.pixelSize: 12
+            }
             BarButton { text: qsTr("Stop"); onClicked: assistant.stop() }
+            Timer {
+                id: waited
+                property int seconds: 0
+                interval: 1000
+                repeat: true
+                running: assistant.busy
+                onRunningChanged: if (running) seconds = 0
+                onTriggered: ++seconds
+            }
         }
 
         TextArea {

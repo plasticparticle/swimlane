@@ -435,5 +435,20 @@
   "Close this panel": "Dieses Panel schließen",
   "Reset the arrangement": "Anordnung zurücksetzen",
   "Drag empty space to move the view, scroll to zoom. Shift-drag selects an area; hold Alt to move without the grid. Double-click anything to rename it. A shape with a tab on its corner has more behind it: double-click opens the linked diagram, the decision table, or the steps inside, and F2 renames it.": "Leere Fläche ziehen verschiebt die Ansicht, Scrollen zoomt. Umschalt+Ziehen wählt einen Bereich aus; mit Alt verschiebst du ohne Raster. Ein Doppelklick benennt ein Element um. Eine Form mit einer Marke an der Ecke hat mehr dahinter: Ein Doppelklick öffnet das verknüpfte Diagramm, die Entscheidungstabelle oder die Schritte im Inneren, und F2 benennt sie um.",
-  "Open what this element leads to (double-click on the shape)": "Öffnen, wohin dieses Element führt (Doppelklick auf die Form)"
+  "Open what this element leads to (double-click on the shape)": "Öffnen, wohin dieses Element führt (Doppelklick auf die Form)",
+  "Show how it got there (%n step(s))": {
+    "one": "Zeigen, wie es dazu kam (%n Schritt)",
+    "other": "Zeigen, wie es dazu kam (%n Schritte)"
+  },
+  "%n second(s)": {
+    "one": "%n Sekunde",
+    "other": "%n Sekunden"
+  },
+  "Hide the steps": "Schritte ausblenden",
+  "Writing…": "Schreibt …",
+  "Working…": "Arbeitet …",
+  "Reads %1": "Liest %1",
+  "Looks for files named %1": "Sucht Dateien namens %1",
+  "Searches the project for “%1”": "Durchsucht das Projekt nach „%1“",
+  "Uses %1": "Verwendet %1"
 }

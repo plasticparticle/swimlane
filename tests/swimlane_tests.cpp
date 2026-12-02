@@ -6,6 +6,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <QSignalSpy>
 
 #include "assistant.h"
 #include "bpmnio.h"
@@ -826,6 +827,32 @@ private slots:
         QVERIFY(doc.canSaveInPlace());
         QVERIFY(doc.open(process));
         QVERIFY(doc.canSaveInPlace());
+    }
+
+    void theAssistantsStepsCanBeFollowed()
+    {
+        Document doc;
+        Assistant assistant(&doc);
+        QSignalSpy progress(&assistant, &Assistant::progressChanged);
+        // The tool's events arrive in pieces that do not end at line ends.
+        auto line = [](const QJsonObject &o) { return QJsonDocument(o).toJson(QJsonDocument::Compact) + "\n"; };
+        auto delta = [&](const QString &kind, const QString &key, const QString &text) {
+            return line({{"type", "stream_event"}, {"event", QJsonObject{{"type", "content_block_delta"},
+                         {"delta", QJsonObject{{"type", kind}, {key, text}}}}}});
+        };
+        const QByteArray turn = line({{"type", "stream_event"}, {"event", QJsonObject{{"type", "message_start"}}}});
+        const QByteArray stream = turn + delta("text_delta", "text", "Let me look at the notes.")
+            + line({{"type", "assistant"}, {"message", QJsonObject{{"content", QJsonArray{
+                  QJsonObject{{"type", "tool_use"}, {"name", "Read"}, {"input", QJsonObject{{"file_path", "notes/rules.md"}}}},
+                  QJsonObject{{"type", "tool_use"}, {"name", "Grep"}, {"input", QJsonObject{{"pattern", "refund"}}}}}}}}})
+            + turn + delta("thinking_delta", "thinking", "")
+            + delta("text_delta", "text", "The refund step is missing.\n\n```bpmops\n[{\"op\"");
+        assistant.feed(stream.left(70));
+        assistant.feed(stream.mid(70));
+        QCOMPARE(assistant.steps(), (QStringList{"Reads notes/rules.md", "Searches the project for “refund”", "Let me look at the notes."}));
+        // The answer is read along as it is written, without the operations.
+        QCOMPARE(assistant.draft(), QString("The refund step is missing."));
+        QVERIFY(progress.count() > 0);
     }
 
     void renamingAFileTakesItsTabAndVersionsAlong()

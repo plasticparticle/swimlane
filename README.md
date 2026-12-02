@@ -252,10 +252,20 @@ opening, named after its hex value until you give it a better one.
 Any shape can lead somewhere: a call activity to the process it runs, a
 business rule task to its `.dmn` file, a task to the note that explains it.
 Under **Leads to** in the properties, type a path or pick a file of the
-project. A linked shape carries a small arrow mark on its lower right
-corner. **Open**, or `Ctrl` + double-click on the shape, follows the link:
-a diagram opens in a new tab, anything else in the app your desktop uses
-for it. Web addresses work too.
+project. **Open**, or a double-click on the shape, follows the link: a
+diagram opens in a new tab, anything else in the app your desktop uses for
+it. Web addresses work too.
+
+Wherever there is more behind a shape, it says so with a small tab on its
+lower right corner, and a double-click goes there:
+
+| Tab | Behind it | Double-click |
+| --- | --- | --- |
+| `DMN ↗`, `CMMN ↗`, `BPMN ↗` | a linked diagram | opens it in a tab |
+| `≡ 4 ↗` | a decision table with four rules | opens the table |
+| `+3 ↗` | a sub-process with three steps folded away | opens it up |
+
+Such a shape is renamed with `F2`, since the double-click is taken.
 
 ## Documentation
 
@@ -348,6 +358,24 @@ order of their flow, the sub-process grows around them, and what stood to
 its right moves over. **Close it again** hides the inside, which stays in
 the file, out of sight and out of mind.
 
+## Panels where you want them
+
+Project, shapes, properties, and assistant are four panels, and none of
+them is nailed down. Drag one by its title and drop it:
+
+- on the **edge of a column** to stand beside it (assistant next to the
+  properties, say, which is how a wide window starts out),
+- on the **lower or upper part** of another panel to sit below or above it,
+- on the **middle** of another panel to share its place as a tab,
+- on the **other side** of the canvas, because you are left-handed, or
+  contrary.
+
+The line between a column and the canvas drags to change the width, the
+line between two stacked panels to change their share. **✕** closes a panel;
+its shortcut (`F`, `P`, `I`, `Ctrl+K`) or a right-click on any panel title
+brings it back, and **Reset the arrangement** is there for regrets. The
+arrangement is remembered.
+
 ## Lining things up, and not getting lost
 
 Select two or more shapes and the properties offer **Line up**: left,
@@ -401,6 +429,13 @@ The conversation is remembered per project (in `.swimlane/chat.json`), so
 the assistant still knows tomorrow what you argued about today. **Clear**
 in the panel empties it.
 
+While it works you can read along: which files it reads, what it searches
+for, and the answer as it is being written, with a clock for the impatient.
+Afterwards the steps fold away under **Show how it got there** on the
+answer. What you do not get is the model's private thinking: Claude Code
+does not hand that out, so Swimlane shows what was done, not what was
+pondered. Copilot reports no steps at all, only the answer.
+
 ## Keyboard
 
 Keyboard first, because reaching for the mouse is how diagrams take all
@@ -427,7 +462,7 @@ afternoon.
 | `Ctrl+A` | Select everything |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+W` | Close the tab |
-| `Ctrl` + double-click | Follow a shape's link |
+| Double-click a shape with a tab | Open what is behind it |
 | `M` | Overview map |
 | `Ctrl+K` | Ask the assistant |
 | `Ctrl+F` or `/` | Search the diagram |
