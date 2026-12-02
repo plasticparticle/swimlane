@@ -317,6 +317,13 @@ been notified.
 
 Both notations are also in the shape palette, to draw from scratch.
 
+**Auto layout** knows that a case model is boxes in boxes: every stage is
+drawn around its own steps, the case plan around its stages, and what a
+connector leads to stands to the right of where it comes from. `.dmn` and
+`.cmmn` files also keep what their notations have no word for (links,
+colours, labels, the name on a connector) in one attribute of Swimlane's
+own, which other tools politely ignore.
+
 ## Flows and connection points
 
 Every shape has four connection points, one in the middle of each side. A

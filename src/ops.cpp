@@ -188,6 +188,12 @@ Result apply(Diagram &d, const QJsonArray &ops) {
 
     // New elements arrive without coordinates. A few are fitted in next to
     // their neighbours; a new or rebuilt diagram is laid out as a whole.
+    // A step added to a stage has to fit inside it, and the stage inside
+    // its case: boxes in boxes are arranged as a whole.
+    for (const QString &id : unplaced) {
+        const Node *n = d.node(id), *parent = n ? d.node(n->parent) : nullptr;
+        layout |= n && (Types::isFrame(n->type) || (parent && Types::isFrame(parent->type)));
+    }
     if (layout || (visibleBefore == 0 && !unplaced.isEmpty())) {
         Layout::autoLayout(d);
     } else {

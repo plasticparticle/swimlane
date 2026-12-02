@@ -1,4 +1,7 @@
 #include "otherio.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include <QCoreApplication>
 #include <QDomDocument>
@@ -69,6 +72,37 @@ QString esc(const QString &s) {
 
 QString num(double v) { return QString::number(std::round(v * 100) / 100.0, 'g', 10); }
 
+// What these notations have no place for (a link to another file, a colour,
+// labels, the name on a connector) travels as one attribute of our own on
+// the drawing, so a diagram comes back from its file as it went in.
+QString kept(const QVariantMap &props, const QString &name, bool notes) {
+    QJsonObject keep;
+    for (const char *key : {"link", "color", "labels", "data", "sticker"})
+        if (props.contains(key)) keep[key] = QJsonValue::fromVariant(props.value(key));
+    if (notes && !props.value("notes").toString().trimmed().isEmpty()) keep["notes"] = props.value("notes").toString();
+    if (!name.trimmed().isEmpty()) keep["name"] = name;
+    return keep.isEmpty() ? QString() : " swim:keep=\"" + esc(QString::fromUtf8(QJsonDocument(keep).toJson(QJsonDocument::Compact))) + "\"";
+}
+
+void unkeep(const QDomElement &el, QVariantMap &props, QString *name) {
+    const QJsonObject keep = QJsonDocument::fromJson(el.attribute("swim:keep").toUtf8()).object();
+    for (auto it = keep.begin(); it != keep.end(); ++it) {
+        if (it.key() == "name") { if (name) *name = it.value().toString(); }
+        else props[it.key()] = it.value().toVariant();
+    }
+}
+
+// The palette and the declaration of our namespace on the root element.
+void ownRootAttrs(const Diagram &d, QVariantList &rootAttrs, bool notes) {
+    bool needed = d.usesColors(), declared = false;
+    for (const auto &n : d.nodes) needed |= n.props.value("expanded").toBool() || !kept(n.props, {}, notes).isEmpty();
+    for (const auto &e : d.edges) needed |= !kept(e.props, e.name, true).isEmpty();
+    for (const auto &v : rootAttrs) declared |= v.toList().value(0).toString() == "xmlns:swim";
+    if (needed && !declared) rootAttrs << QVariant(QVariantList{"xmlns:swim", "https://swimlane.app/ns/1"});
+    if (d.usesColors())
+        rootAttrs << QVariant(QVariantList{"swim:palette", QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(d.colors())).toJson(QJsonDocument::Compact))});
+}
+
 // Shapes and edges of a drawing (DMNDI and CMMNDI look the same here).
 // Returns how many shapes were placed.
 int readDrawing(const QDomElement &root, Diagram &d, const QString &shapeRef,
@@ -85,6 +119,7 @@ int readDrawing(const QDomElement &root, Diagram &d, const QString &shapeRef,
             n->rect = QRectF(b.attribute("x").toDouble(), b.attribute("y").toDouble(), b.attribute("width").toDouble(),
                              b.attribute("height").toDouble());
             if (el.attribute("swim:expanded") == "true") n->props["expanded"] = true;
+            unkeep(el, n->props, nullptr);
             ++shapes;
         } else if (name.endsWith("Edge") && edges) {
             QVector<QPointF> pts;
@@ -132,9 +167,11 @@ bool load(const QByteArray &xml, Diagram &d, QString *error) {
     d.name = root.attribute("name");
     QVariantList rootAttrs, rawRoot;
     const auto attrs = root.attributes();
-    for (int i = 0; i < attrs.count(); ++i)
-        if (attrs.item(i).toAttr().name() != "name")
-            rootAttrs << QVariant(QVariantList{attrs.item(i).toAttr().name(), attrs.item(i).toAttr().value()});
+    for (int i = 0; i < attrs.count(); ++i) {
+        const QDomAttr a = attrs.item(i).toAttr();
+        if (a.name() == "swim:palette") d.setColors(QJsonDocument::fromJson(a.value().toUtf8()).array().toVariantList());
+        else if (a.name() != "name") rootAttrs << QVariant(QVariantList{a.name(), a.value()});
+    }
     const int colon = root.tagName().indexOf(':');
     static const QHash<QString, QString> kinds{{"decision", "dmn:decision"}, {"inputData", "dmn:inputData"},
                                                {"businessKnowledgeModel", "dmn:businessKnowledgeModel"},
@@ -209,8 +246,10 @@ bool load(const QByteArray &xml, Diagram &d, QString *error) {
     QVector<QPair<QDomElement, QVector<QPointF>>> drawn;
     const int shapes = readDrawing(root, d, "dmnElementRef", &drawn);
     for (const auto &entry : drawn)
-        if (Edge *e = d.edge(entry.first.attribute("dmnElementRef")); e && entry.second.size() >= 2)
+        if (Edge *e = d.edge(entry.first.attribute("dmnElementRef")); e && entry.second.size() >= 2) {
             e->points = entry.second;
+            unkeep(entry.first, e->props, &e->name);
+        }
     if (shapes == 0 && !d.nodes.isEmpty())
         d.meta["needsLayout"] = true;
     for (auto &n : d.nodes)
@@ -244,13 +283,7 @@ QByteArray save(const Diagram &d, QString *error) {
     if (di.isEmpty()) { di = "dmndi"; rootAttrs << QVariant(QVariantList{"xmlns:dmndi", "https://www.omg.org/spec/DMN/20191111/DMNDI/"}); }
     if (dc.isEmpty()) { dc = "dc"; rootAttrs << QVariant(QVariantList{"xmlns:dc", "http://www.omg.org/spec/DMN/20180521/DC/"}); }
     if (ddi.isEmpty()) { ddi = "di"; rootAttrs << QVariant(QVariantList{"xmlns:di", "http://www.omg.org/spec/DMN/20180521/DI/"}); }
-    // A table shown in its shape is ours to remember, under our own name.
-    {
-        bool unfolded = false, declared = false;
-        for (const auto &n : d.nodes) unfolded |= n.props.value("expanded").toBool();
-        for (const auto &v : rootAttrs) declared |= v.toList().value(0).toString() == "xmlns:swim";
-        if (unfolded && !declared) rootAttrs << QVariant(QVariantList{"xmlns:swim", "https://swimlane.app/ns/1"});
-    }
+    ownRootAttrs(d, rootAttrs, false);
     auto attrText = [](const QVariantMap &attrs) {
         QString text;
         for (auto it = attrs.begin(); it != attrs.end(); ++it)
@@ -373,11 +406,11 @@ QByteArray save(const Diagram &d, QString *error) {
     out += "  <" + di + ":DMNDI>\n    <" + di + ":DMNDiagram id=\"DMNDiagram_1\">\n";
     for (const auto &n : d.nodes)
         out += "      <" + di + ":DMNShape id=\"" + esc(n.id) + "_di\" dmnElementRef=\"" + esc(n.id) + "\""
-             + (n.props.value("expanded").toBool() ? " swim:expanded=\"true\"" : "") + ">\n        <" + dc + ":Bounds x=\"" + num(n.rect.x())
+             + (n.props.value("expanded").toBool() ? " swim:expanded=\"true\"" : "") + kept(n.props, {}, false) + ">\n        <" + dc + ":Bounds x=\"" + num(n.rect.x())
              + "\" y=\"" + num(n.rect.y()) + "\" width=\"" + num(n.rect.width()) + "\" height=\"" + num(n.rect.height()) + "\" />\n      </" + di + ":DMNShape>\n";
     for (const auto &e : d.edges) {
         if (e.points.size() < 2) continue;
-        out += "      <" + di + ":DMNEdge id=\"" + esc(e.id) + "_di\" dmnElementRef=\"" + esc(e.id) + "\">\n";
+        out += "      <" + di + ":DMNEdge id=\"" + esc(e.id) + "_di\" dmnElementRef=\"" + esc(e.id) + "\"" + kept(e.props, e.name, true) + ">\n";
         for (const auto &pt : e.points)
             out += "        <" + ddi + ":waypoint x=\"" + num(pt.x()) + "\" y=\"" + num(pt.y()) + "\" />\n";
         out += "      </" + di + ":DMNEdge>\n";
@@ -567,8 +600,11 @@ bool load(const QByteArray &xml, Diagram &d, QString *error) {
     };
     QVariantList rootAttrs, rawRoot;
     const auto attrs = root.attributes();
-    for (int i = 0; i < attrs.count(); ++i)
-        rootAttrs << QVariant(QVariantList{attrs.item(i).toAttr().name(), attrs.item(i).toAttr().value()});
+    for (int i = 0; i < attrs.count(); ++i) {
+        const QDomAttr a = attrs.item(i).toAttr();
+        if (a.name() == "swim:palette") d.setColors(QJsonDocument::fromJson(a.value().toUtf8()).array().toVariantList());
+        else rootAttrs << QVariant(QVariantList{a.name(), a.value()});
+    }
     for (auto c = root.firstChildElement(); !c.isNull(); c = c.nextSiblingElement()) {
         if (local(c.tagName()) != "case") {
             if (local(c.tagName()) != "CMMNDI") rawRoot << rawXml(c);
@@ -612,7 +648,10 @@ bool load(const QByteArray &xml, Diagram &d, QString *error) {
             continue;
         Edge e;
         e.id = entry.first.attribute("id").isEmpty() ? QString("Connector_%1").arg(d.edges.size() + 1) : entry.first.attribute("id");
+        // Saving names the drawn line after the connector; take that off again.
+        while (e.id.endsWith("_di") && e.id.size() > 3) e.id.chop(3);
         e.type = "cmmn:connector";
+        unkeep(entry.first, e.props, &e.name);
         e.source = from;
         e.target = to;
         if (entry.second.size() >= 2) e.points = entry.second;
@@ -683,6 +722,7 @@ QByteArray save(const Diagram &d, QString *error) {
     if (di.isEmpty()) { di = "cmmndi"; rootAttrs << QVariant(QVariantList{"xmlns:cmmndi", "http://www.omg.org/spec/CMMN/20151109/CMMNDI"}); }
     if (dc.isEmpty()) { dc = "dc"; rootAttrs << QVariant(QVariantList{"xmlns:dc", "http://www.omg.org/spec/CMMN/20151109/DC"}); }
     if (ddi.isEmpty()) { ddi = "di"; rootAttrs << QVariant(QVariantList{"xmlns:di", "http://www.omg.org/spec/CMMN/20151109/DI"}); }
+    ownRootAttrs(d, rootAttrs, true);
 
     QString out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<" + p + "definitions";
     for (const auto &v : rootAttrs)
@@ -827,11 +867,11 @@ QByteArray save(const Diagram &d, QString *error) {
     }
     out += "  <" + di + ":CMMNDI>\n    <" + di + ":CMMNDiagram id=\"CMMNDiagram_1\">\n";
     for (const auto &n : d.nodes)
-        out += "      <" + di + ":CMMNShape id=\"" + esc(n.id) + "_di\" cmmnElementRef=\"" + esc(n.id) + "\">\n        <" + dc + ":Bounds x=\"" + num(n.rect.x())
+        out += "      <" + di + ":CMMNShape id=\"" + esc(n.id) + "_di\" cmmnElementRef=\"" + esc(n.id) + "\"" + kept(n.props, {}, true) + ">\n        <" + dc + ":Bounds x=\"" + num(n.rect.x())
              + "\" y=\"" + num(n.rect.y()) + "\" width=\"" + num(n.rect.width()) + "\" height=\"" + num(n.rect.height()) + "\" />\n      </" + di + ":CMMNShape>\n";
     for (const auto &e : d.edges) {
         if (e.points.size() < 2) continue;
-        out += "      <" + di + ":CMMNEdge id=\"" + esc(e.id) + "_di\" sourceCMMNElementRef=\"" + esc(e.source) + "\" targetCMMNElementRef=\"" + esc(e.target) + "\">\n";
+        out += "      <" + di + ":CMMNEdge id=\"" + esc(e.id) + "_di\" sourceCMMNElementRef=\"" + esc(e.source) + "\" targetCMMNElementRef=\"" + esc(e.target) + "\"" + kept(e.props, e.name, true) + ">\n";
         for (const auto &pt : e.points)
             out += "        <" + ddi + ":waypoint x=\"" + num(pt.x()) + "\" y=\"" + num(pt.y()) + "\" />\n";
         out += "      </" + di + ":CMMNEdge>\n";

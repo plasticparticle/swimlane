@@ -888,6 +888,55 @@ private slots:
         QCOMPARE(doc.diagram().node(id)->rect.size(), open.size());
     }
 
+    void caseModelsKeepTheirStepsInsideTheirStages()
+    {
+        // Laid out from nothing, a stage is drawn around what it holds.
+        Diagram d;
+        const QJsonArray ops{
+            QJsonObject{{"op", "add"}, {"id", "Case"}, {"type", "cmmn:casePlan"}, {"name", "Complaint"}},
+            QJsonObject{{"op", "add"}, {"id", "S1"}, {"type", "cmmn:stage"}, {"name", "Check"}, {"parent", "Case"}},
+            QJsonObject{{"op", "add"}, {"id", "S2"}, {"type", "cmmn:stage"}, {"name", "Decide"}, {"parent", "Case"}},
+            QJsonObject{{"op", "add"}, {"id", "Ev"}, {"type", "cmmn:eventListener"}, {"name", "Arrived"}, {"parent", "Case"}},
+            QJsonObject{{"op", "add"}, {"id", "T1"}, {"type", "cmmn:humanTask"}, {"name", "Read it"}, {"parent", "S1"}},
+            QJsonObject{{"op", "add"}, {"id", "T2"}, {"type", "cmmn:humanTask"}, {"name", "Ask back"}, {"parent", "S1"}},
+            QJsonObject{{"op", "add"}, {"id", "T3"}, {"type", "cmmn:decisionTask"}, {"name", "Rate it"}, {"parent", "S2"},
+                        {"props", QJsonObject{{"link", "cover.dmn"}, {"labels", QJsonArray{"rules"}}}}},
+            QJsonObject{{"op", "connect"}, {"from", "Ev"}, {"to", "T1"}},
+            QJsonObject{{"op", "connect"}, {"from", "T1"}, {"to", "T2"}, {"name", "Gaps"}},
+            QJsonObject{{"op", "connect"}, {"from", "T2"}, {"to", "T3"}, {"name", "Clear"}},
+            QJsonObject{{"op", "layout"}}};
+        QCOMPARE(Ops::apply(d, ops).applied, int(ops.size()));
+        auto rect = [&](const char *id) { return d.node(id)->rect; };
+        for (const char *id : {"S1", "S2", "Ev"}) QVERIFY2(rect("Case").contains(rect(id)), id);
+        for (const char *id : {"T1", "T2"}) QVERIFY2(rect("S1").contains(rect(id)), id);
+        QVERIFY(rect("S2").contains(rect("T3")));
+        QVERIFY(!rect("S1").intersects(rect("S2")));
+        // What a connector leads to stands further right.
+        QVERIFY(rect("T1").right() < rect("T2").left());
+        QVERIFY(rect("S1").right() < rect("S2").left());
+
+        // The file keeps what CMMN has no word for: the name on a
+        // connector, a link, labels.
+        QString error;
+        const QByteArray saved = CmmnIO::save(d, &error);
+        QVERIFY2(!saved.isEmpty(), qPrintable(error));
+        Diagram again;
+        QVERIFY2(CmmnIO::load(saved, again, &error), qPrintable(error));
+        QStringList names, ids;
+        for (const auto &e : again.edges) { names << e.name; ids << e.id; }
+        names.sort();
+        QCOMPARE(names, (QStringList{"", "Clear", "Gaps"}));
+        QCOMPARE(again.node("T3")->props.value("link").toString(), QString("cover.dmn"));
+        QCOMPARE(Types::labelsOf(again.node("T3")->props), QStringList{"rules"});
+        QVERIFY(again.node("S1")->rect.contains(again.node("T1")->rect));
+        // Saving twice does not grow the ids.
+        Diagram third;
+        QVERIFY(CmmnIO::load(CmmnIO::save(again, &error), third, &error));
+        QStringList later;
+        for (const auto &e : third.edges) later << e.id;
+        QCOMPARE(later, ids);
+    }
+
     void renamingAFileTakesItsTabAndVersionsAlong()
     {
         QTemporaryDir dir;

@@ -7,6 +7,7 @@
 #include <climits>
 #include <cmath>
 #include <functional>
+#include <QMap>
 
 #include "renderer.h"
 #include "router.h"
@@ -634,6 +635,161 @@ void finishImport(Diagram &d) {
     }
 }
 
+// A case model is boxes in boxes: the case plan holds stages, a stage holds
+// tasks and more stages. Each box is arranged on its own, innermost first:
+// what a connector leads to stands to the right of where it comes from, and
+// what is connected to nothing lines up underneath. Then the box is made to
+// fit, and takes its place in the box around it.
+static void layoutCase(Diagram &d) {
+    auto criterion = [](const Node &n) { return n.type == "cmmn:entryCriterion" || n.type == "cmmn:exitCriterion"; };
+    // A criterion goes wherever its item goes.
+    QHash<QString, QString> rider;
+    for (const auto &n : d.nodes)
+        if (criterion(n) && d.node(n.props.value("on").toString()))
+            rider[n.id] = n.props.value("on").toString();
+
+    QHash<QString, QVector<int>> inside;
+    for (int i = 0; i < d.nodes.size(); ++i) {
+        const Node &n = d.nodes[i];
+        if (n.hidden() || rider.contains(n.id))
+            continue;
+        const Node *parent = d.node(n.parent);
+        inside[parent && Types::isFrame(parent->type) ? parent->id : QString()] << i;
+    }
+    bool named = false;
+    for (const auto &e : d.edges) named |= !e.name.trimmed().isEmpty();
+    // Room above and below the items for the box's name and for a
+    // connector that has to go around one of them.
+    const double across = named ? 120 : 70, down = 40, pad = 30, title = 74, foot = 52;
+
+    // A listener or a file item carries its name underneath; that needs room.
+    auto under = [](const Node &n) { return Types::labelOutside(n.type) ? 36.0 : 0.0; };
+    auto shift = [&](const QString &id, const QPointF &by) {
+        if (Node *n = d.node(id)) n->rect.translate(by);
+        for (const QString &below : d.descendants(id))
+            if (Node *n = d.node(below)) n->rect.translate(by);
+    };
+
+    std::function<void(const QString &)> arrange = [&](const QString &frame) {
+        const QVector<int> items = inside.value(frame);
+        for (int i : items)
+            if (Types::isFrame(d.nodes[i].type))
+                arrange(d.nodes[i].id);
+
+        // Which of this box's items a shape belongs to, however deep it sits.
+        QHash<QString, int> slot;
+        for (int k = 0; k < items.size(); ++k) slot[d.nodes[items[k]].id] = k;
+        auto slotOf = [&](QString id) {
+            id = rider.value(id, id);
+            for (int guard = 0; guard < 40 && !id.isEmpty(); ++guard) {
+                if (slot.contains(id)) return slot.value(id);
+                const Node *n = d.node(id);
+                id = n ? n->parent : QString();
+            }
+            return -1;
+        };
+        QVector<QVector<int>> next(items.size());
+        QVector<bool> linked(items.size(), false);
+        for (const auto &e : d.edges) {
+            const int a = slotOf(e.source), b = slotOf(e.target);
+            if (a < 0 || b < 0 || a == b) continue;
+            next[a] << b;
+            linked[a] = linked[b] = true;
+        }
+        // Columns by the longest way there; a connector that closes a circle
+        // is left out of the count.
+        QVector<int> column(items.size(), 0), state(items.size(), 0);
+        std::function<void(int)> visit = [&](int a) {
+            state[a] = 1;
+            for (int b : next[a]) {
+                if (state[b] == 1) continue;
+                if (column[b] < column[a] + 1) {
+                    column[b] = column[a] + 1;
+                    if (state[b] == 2) state[b] = 0;
+                }
+                if (state[b] == 0) visit(b);
+            }
+            state[a] = 2;
+        };
+        for (int a = 0; a < items.size(); ++a)
+            if (linked[a] && state[a] == 0) visit(a);
+
+        QMap<int, QVector<int>> columns;
+        QVector<int> loose;
+        for (int k = 0; k < items.size(); ++k)
+            (linked[k] ? columns[column[k]] : loose) << k;
+        double tallest = 0;
+        QMap<int, double> heights, widths;
+        for (auto it = columns.begin(); it != columns.end(); ++it) {
+            double h = -down, w = 0;
+            for (int k : it.value()) {
+                h += d.nodes[items[k]].rect.height() + down + under(d.nodes[items[k]]);
+                w = std::max(w, d.nodes[items[k]].rect.width());
+            }
+            heights[it.key()] = h;
+            widths[it.key()] = w;
+            tallest = std::max(tallest, h);
+        }
+        const QPointF origin(pad, frame.isEmpty() ? pad : title);
+        double x = origin.x(), bottom = origin.y(), right = origin.x();
+        for (auto it = columns.begin(); it != columns.end(); ++it) {
+            double y = origin.y() + (tallest - heights[it.key()]) / 2;
+            for (int k : it.value()) {
+                Node &n = d.nodes[items[k]];
+                shift(n.id, QPointF(x + (widths[it.key()] - n.rect.width()) / 2, y) - n.rect.topLeft());
+                y += n.rect.height() + down + under(n);
+            }
+            x += widths[it.key()] + across;
+            right = x - across;
+            bottom = std::max(bottom, origin.y() + tallest);
+        }
+        // What nothing leads to or from: in a row below the rest.
+        double lx = origin.x(), ly = columns.isEmpty() ? origin.y() : bottom + down + 10, rowHeight = 0;
+        for (int k : loose) {
+            Node &n = d.nodes[items[k]];
+            // Listeners and file items carry their name underneath.
+            const double room = Types::isFrame(n.type) || n.rect.width() > 90 ? 0 : 50;
+            shift(n.id, QPointF(lx + room / 2, ly) - n.rect.topLeft());
+            lx += n.rect.width() + room + 50;
+            rowHeight = std::max(rowHeight, n.rect.height() + (room > 0 ? 30 : 0));
+        }
+        if (!loose.isEmpty()) {
+            right = std::max(right, lx - 50);
+            bottom = ly + rowHeight;
+        }
+        if (Node *box = d.node(frame)) {
+            // The box is drawn around what it holds, never smaller than usual.
+            const TypeInfo *usual = Types::info(box->type);
+            const QSizeF size(std::max(right + pad, items.isEmpty() && usual ? usual->w : 200.0),
+                              std::max(bottom + foot, items.isEmpty() && usual ? usual->h : 110.0));
+            const QPointF by = box->rect.topLeft();
+            box->rect.setSize(size);
+            // Its items were placed as if it stood at the origin.
+            for (int i : items) shift(d.nodes[i].id, by);
+        }
+    };
+    arrange({});
+
+    // The whole drawing away from the edge, and the riders onto their items.
+    for (auto it = rider.begin(); it != rider.end(); ++it) {
+        Node *n = d.node(it.key());
+        const Node *on = d.node(it.value());
+        if (!n || !on) continue;
+        // Several on one edge are spread along it.
+        int nth = 0, count = 0;
+        for (auto other = rider.begin(); other != rider.end(); ++other) {
+            const Node *o = d.node(other.key());
+            if (other.value() != it.value() || !o || o->type != n->type) continue;
+            if (other.key() == it.key()) nth = count;
+            ++count;
+        }
+        const double y = on->rect.top() + on->rect.height() * (nth + 1) / (count + 1);
+        n->rect.moveCenter(QPointF(n->type == "cmmn:exitCriterion" ? on->rect.right() : on->rect.left(), y));
+    }
+    for (auto &e : d.edges) e.points.clear();
+    rerouteAll(d);
+}
+
 void autoLayout(Diagram &d) {
     d.meta.remove("needsLayout");
     // Without a drawing there is no telling how a sub-process was meant to
@@ -664,6 +820,17 @@ void autoLayout(Diagram &d) {
         } else if (n.rect.width() <= 0 || n.rect.height() <= 0 || closed.contains(n.id)) {
             n.rect.setSize(QSizeF(info->w, info->h));
         }
+    }
+
+    // Case models are nested boxes, not lanes, and get their own arrangement.
+    bool boxes = false, pooled = false;
+    for (const auto &n : d.nodes) {
+        boxes |= Types::isFrame(n.type) && !n.hidden();
+        pooled |= n.type == "bpmn:participant";
+    }
+    if (boxes && !pooled) {
+        layoutCase(d);
+        return;
     }
 
     QHash<QString, QPointF> before;
