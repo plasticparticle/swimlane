@@ -42,23 +42,34 @@ have finished regretting the meeting that made the diagram necessary.
 
 ## Quick install
 
-On Omarchy or any Arch-based system (you use Arch, we know, you mentioned it):
+On Omarchy or any Arch-based system (you use Arch, we know, you mentioned it),
+one line does it:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/plasticparticle/swimlane/main/install.sh | sh
+```
+
+Yes, that pipes the internet into a shell. The
+[script](install.sh) is seventy lines, downloads the package from the latest
+[release](https://github.com/plasticparticle/swimlane/releases), checks it
+against the published checksum, and hands it to `pacman`, which asks before
+it installs anything (and for your password, as is tradition). Swimlane then
+shows up in the app launcher, and `.bpmn` files open with it. Run the same
+line again to update.
+
+Trust issues? Reasonable. Download the package from the release page and
+install it yourself:
+
+```sh
+sudo pacman -U swimlane-*.pkg.tar.zst
+```
+
+Or build it from source, which `bin/install` does as a package
+(`makepkg -fsi`):
 
 ```sh
 git clone https://github.com/plasticparticle/swimlane.git && cd swimlane
 bin/install
-```
-
-`bin/install` builds the app and installs it as a package (`makepkg -fsi`; it
-asks for your password, as is tradition). Swimlane then shows up in the app
-launcher, and `.bpmn` files open with it.
-
-Or skip the compiling: every
-[release](https://github.com/plasticparticle/swimlane/releases) carries a
-ready-made package, built by GitHub from the tagged source.
-
-```sh
-sudo pacman -U swimlane-*.pkg.tar.zst
 ```
 
 On other distributions, install Qt 6 (base, declarative, svg, wayland), a C++
