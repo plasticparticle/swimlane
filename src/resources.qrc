@@ -8,6 +8,7 @@
         <file alias="TableEditor.qml">TableEditor.qml</file>
         <file alias="InspectorPanel.qml">InspectorPanel.qml</file>
         <file alias="ChatPanel.qml">ChatPanel.qml</file>
+        <file alias="Dock.qml">Dock.qml</file>
         <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/de.json">i18n/de.json</file>

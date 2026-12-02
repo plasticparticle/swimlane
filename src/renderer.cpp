@@ -1,4 +1,5 @@
 #include "renderer.h"
+#include <QFontMetricsF>
 
 #include <QCoreApplication>
 #include <QFile>
@@ -571,14 +572,53 @@ Style recolored(const Style &base, const QColor &own) {
     return s;
 }
 
-// The mark for "this leads to another file": a small arrow out of a box.
-void paintLinkMark(QPainter &p, const QPointF &c, const Style &s) {
+// The mark for "there is more behind this": a small tab on the lower right
+// corner that names what a double click opens. `right` is where its right
+// edge meets the middle of the shape's lower border.
+void paintDrillMark(QPainter &p, const QPointF &right, const QString &label, const Style &s) {
+    const QFont f = font(9, true);
+    const double wide = QFontMetricsF(f).horizontalAdvance(label) + (label.isEmpty() ? 16 : 23), tall = 15;
+    const QRectF box(right.x() - wide, right.y() - tall / 2, wide, tall);
+    // Bright accents (the default yellow) take dark writing.
+    const double bright = 0.299 * s.accent.redF() + 0.587 * s.accent.greenF() + 0.114 * s.accent.blueF();
+    const QColor ink = bright > 0.6 ? QColor("#1c1c1e") : QColor(Qt::white);
     p.setPen(QPen(s.background, 1.5));
     p.setBrush(s.accent);
-    p.drawRoundedRect(QRectF(c.x() - 7.5, c.y() - 7.5, 15, 15), 3.5, 3.5);
-    p.setPen(QPen(s.accent.lightnessF() > 0.55 ? QColor("#1c1c1e") : QColor(Qt::white), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawRoundedRect(box, 3.5, 3.5);
+    p.setPen(ink);
+    p.setFont(f);
+    p.drawText(box.adjusted(5, 0, -14, 0), Qt::AlignVCenter | Qt::AlignLeft, label);
+    // The arrow out of the corner, as on any link that leaves the page.
+    const QPointF c(box.right() - 8, box.center().y());
+    p.setPen(QPen(ink, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.drawLine(QPointF(c.x() - 3, c.y() + 3), QPointF(c.x() + 3, c.y() - 3));
     p.drawPolyline(QPolygonF{QPointF(c.x() - 1, c.y() - 3), QPointF(c.x() + 3, c.y() - 3), QPointF(c.x() + 3, c.y() + 1)});
+}
+
+// What the tab says: the notation behind a link, the number of rules in a
+// decision table, or the number of steps folded into a sub-process.
+QString drillLabel(const Diagram &d, const Node &n, bool *has) {
+    *has = true;
+    const QString link = n.props.value("link").toString();
+    if (!link.isEmpty()) {
+        if (Types::isContainer(n.type))
+            return {};
+        const QString suffix = QFileInfo(link.section('?', 0, 0)).suffix().toLower();
+        if (suffix == "dmn" || suffix == "cmmn") return suffix.toUpper();
+        if (suffix == "bpmn" || suffix == "bpmn2") return "BPMN";
+        if (suffix == "swim") return "SWIM";
+        if (suffix == "md" || suffix == "markdown" || suffix == "txt") return "TXT";
+        return suffix.size() >= 2 && suffix.size() <= 4 && !link.contains("://") ? suffix.toUpper() : QString();
+    }
+    if (n.type == "dmn:decision" && n.props.contains("table"))
+        return "≡ " + QString::number(n.props.value("table").toMap().value("rules").toList().size());
+    if (Types::isSubProcess(n.type) && n.props.value("collapsed").toBool()) {
+        const int inside = d.stepsInside(n.id);
+        if (inside > 0)
+            return "+" + QString::number(inside);
+    }
+    *has = false;
+    return {};
 }
 
 void paintNode(QPainter &p, const Diagram &d, const Node &n, const Style &base) {
@@ -1053,11 +1093,14 @@ void paint(QPainter &p, const Diagram &d, const Style &s, const QSet<QString> *h
             dim(n.id);
             paintBadge(p, detailsMark(n), s);
         }
-    for (const auto &n : d.nodes)
-        if (!n.hidden() && !n.props.value("link").toString().isEmpty()) {
+    for (const auto &n : d.nodes) {
+        bool has = false;
+        const QString label = n.hidden() ? QString() : drillLabel(d, n, &has);
+        if (has) {
             dim(n.id);
-            paintLinkMark(p, linkMark(n), s);
+            paintDrillMark(p, linkMark(n), label, s);
         }
+    }
     for (const auto &e : d.edges) {
         const Node *src = d.node(e.source), *dst = d.node(e.target);
         if (src && dst && !src->hidden() && !dst->hidden() && e.points.size() >= 2 && Types::hasDetails(e.props)) {
@@ -1078,8 +1121,8 @@ QPointF detailsMark(const Node &n) {
 
 QPointF linkMark(const Node &n) {
     if (Types::isContainer(n.type))
-        return n.rect.topLeft() + QPointF(15, 34);
-    return QPointF(n.rect.right() - 1, n.rect.bottom() - 1);
+        return n.rect.topLeft() + QPointF(23, 34);
+    return QPointF(n.rect.right() + 5, n.rect.bottom() - 1);
 }
 
 QPointF detailsMark(const Edge &e) {

@@ -83,6 +83,8 @@ struct Diagram {
     // Everything that moves and dies with a node: its children, and the
     // boundary events attached to it or to any of them.
     QStringList descendants(const QString &id) const;
+    // The steps drawn inside a sub-process; events on its border are not.
+    int stepsInside(const QString &id) const;
     QString rootOf(const QString &id) const;
     void removeNode(const QString &id);
     void removeEdge(const QString &id);

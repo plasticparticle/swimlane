@@ -612,7 +612,7 @@ QVariantMap Document::selected() const {
         info["laneRows"] = n->props.value("horizontal", true).toBool();
         info["isSubProcess"] = Types::isSubProcess(n->type);
         info["collapsed"] = n->props.value("collapsed").toBool();
-        info["insideCount"] = Types::isSubProcess(n->type) ? int(m_diagram.descendants(n->id).size()) : 0;
+        info["insideCount"] = Types::isSubProcess(n->type) ? m_diagram.stepsInside(n->id) : 0;
         info["x"] = std::round(n->rect.x());
         info["y"] = std::round(n->rect.y());
         info["w"] = std::round(n->rect.width());

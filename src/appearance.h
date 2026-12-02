@@ -12,6 +12,8 @@
 class Appearance : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool light READ light WRITE setLight NOTIFY changed)
+    // How the side panels are arranged, as the window wrote it down.
+    Q_PROPERTY(QString panels READ panels WRITE setPanels NOTIFY panelsChanged)
     Q_PROPERTY(QColor window READ window NOTIFY changed)
     Q_PROPERTY(QColor panel READ panel NOTIFY changed)
     Q_PROPERTY(QColor cell READ cell NOTIFY changed)
@@ -36,6 +38,16 @@ public:
             m_light = QSettings().value("appearance/light", false).toBool();
         if (theme)
             connect(theme, &Theme::changed, this, &Appearance::changed);
+    }
+
+    QString panels() const { return m_remember ? QSettings().value("window/panels").toString() : m_panels; }
+    void setPanels(const QString &panels) {
+        if (panels == this->panels())
+            return;
+        m_panels = panels;
+        if (m_remember)
+            QSettings().setValue("window/panels", panels);
+        emit panelsChanged();
     }
 
     bool light() const { return m_light; }
@@ -76,6 +88,7 @@ public:
 
 signals:
     void changed();
+    void panelsChanged();
 
 private:
     QColor pick(const char *dark, const char *light) const { return QColor(m_light ? light : dark); }
@@ -83,4 +96,5 @@ private:
     Theme *m_theme;
     bool m_remember;
     bool m_light = false;
+    QString m_panels;
 };

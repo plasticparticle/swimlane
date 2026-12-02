@@ -559,10 +559,14 @@ void Canvas::mouseReleaseEvent(QMouseEvent *event) {
 }
 
 void Canvas::mouseDoubleClickEvent(QMouseEvent *event) {
-    // Ctrl and a double click follow the link of a shape to its file.
-    if (m_doc && (event->modifiers() & Qt::ControlModifier)) {
+    // A double click on a shape that leads to a file goes there: the tab
+    // on its corner promises as much. Its name is changed with F2.
+    if (m_doc && event->button() == Qt::LeftButton) {
         const Node *n = m_doc->diagram().node(nodeAt(scene(event->position()), true));
         if (n && !n->props.value("link").toString().isEmpty()) {
+            m_mode = Mode::Idle;
+            m_doc->endMove();
+            m_doc->setSelection({n->id});
             emit linkRequested(n->props.value("link").toString());
             return;
         }

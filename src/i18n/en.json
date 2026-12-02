@@ -46,5 +46,9 @@
   "%1: %n change(s) saved · the earlier version is kept": {
     "one": "%1: %n change saved · the earlier version is kept",
     "other": "%1: %n changes saved · the earlier version is kept"
+  },
+  "Show the %n rule(s)…": {
+    "one": "Show the %n rule…",
+    "other": "Show the %n rules…"
   }
 }

@@ -54,7 +54,7 @@ Rectangle {
             anchors.top: grid.bottom
             width: parent.width - 56
             topPadding: 12
-            text: qsTr("Drag empty space to move the view, scroll to zoom. Shift-drag selects an area; hold Alt to move without the grid. Double-click anything to rename it.")
+            text: qsTr("Drag empty space to move the view, scroll to zoom. Shift-drag selects an area; hold Alt to move without the grid. Double-click anything to rename it. A shape with a tab on its corner has more behind it: double-click opens the linked diagram, the decision table, or the steps inside, and F2 renames it.")
             color: ui.muted
             font.pixelSize: 12
             wrapMode: Text.Wrap

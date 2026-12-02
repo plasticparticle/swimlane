@@ -229,6 +229,16 @@ QString Diagram::freshId(const QString &prefix) const {
     }
 }
 
+int Diagram::stepsInside(const QString &id) const {
+    int count = 0;
+    for (const QString &below : descendants(id)) {
+        const Node *n = node(below);
+        if (n && n->parent == id && n->props.value("attachedTo").toString() != id)
+            ++count;
+    }
+    return count;
+}
+
 QStringList Diagram::descendants(const QString &id) const {
     QStringList result;
     QSet<QString> seen{id};

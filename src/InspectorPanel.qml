@@ -478,10 +478,24 @@ Item {
                     BarButton { text: root.sel.laneRows ? qsTr("Move up") : qsTr("Move left"); tip: qsTr("Swap this lane with its neighbour"); onClicked: doc.moveLane(root.sel.id, -1) }
                     BarButton { text: root.sel.laneRows ? qsTr("Move down") : qsTr("Move right"); tip: qsTr("Swap this lane with its neighbour"); onClicked: doc.moveLane(root.sel.id, 1) }
                 }
-                BarButton {
+                // The rules are the point of a decision, so the way to
+                // them is a proper button and not one more quiet link.
+                Button {
                     visible: !!root.sel.isDecisionShape
-                    text: root.sel.table ? qsTr("Decision table (%n rule(s))…", "", root.sel.ruleCount) : qsTr("Add a decision table…")
+                    Layout.fillWidth: true
+                    Material.roundedScale: theme.radius
+                    highlighted: !!root.sel.table
+                    font.pixelSize: 13
+                    text: root.sel.table ? qsTr("Show the %n rule(s)…", "", root.sel.ruleCount) : qsTr("Add a decision table…")
                     onClicked: root.openTable(root.sel.id)
+                }
+                Text {
+                    visible: !!root.sel.isDecisionShape && !!root.sel.table
+                    Layout.fillWidth: true
+                    text: qsTr("A double click on the decision opens its table too.")
+                    color: ui.faint
+                    font.pixelSize: 11
+                    wrapMode: Text.Wrap
                 }
                 BarButton {
                     visible: !!root.sel.isSubProcess && (root.sel.insideCount > 0 || !root.sel.collapsed)
@@ -585,7 +599,7 @@ Item {
                     BarButton {
                         text: qsTr("Open")
                         enabled: (root.sel.link || "") !== ""
-                        tip: qsTr("Open what this element leads to (Ctrl + double-click on the shape)")
+                        tip: qsTr("Open what this element leads to (double-click on the shape)")
                         onClicked: root.followLink(root.sel.link)
                     }
                 }
