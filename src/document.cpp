@@ -4,6 +4,13 @@
 
 #include <QLineF>
 #include <QTimer>
+#include <QFile>
+#include <QLocale>
+#include <QDateTime>
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QSaveFile>
+#include <QStandardPaths>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -41,11 +48,110 @@ QString idPrefix(const QString &type) {
 Document::Document(QObject *parent) : QObject(parent) {
     connect(this, &Document::changed, this, &Document::selectedChanged);
     connect(this, &Document::selectionChanged, this, &Document::selectedChanged);
+    connect(this, &Document::changed, this, &Document::tabsChanged);
+    m_tabs << Tab{m_nextTab++};
     // Another window may change the project's palette; this one follows.
     auto *watch = new QTimer(this);
     watch->setInterval(2000);
     connect(watch, &QTimer::timeout, this, &Document::followPalette);
     watch->start();
+    auto *recovery = new QTimer(this);
+    recovery->setInterval(10000);
+    connect(recovery, &QTimer::timeout, this, &Document::keepRecovery);
+    recovery->start();
+}
+
+namespace {
+QString recoveryFolder() { return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/recovery"; }
+QString recoveryFile(int tabId) {
+    return recoveryFolder() + QString("/%1-%2.swim").arg(QCoreApplication::applicationPid()).arg(tabId);
+}
+}
+
+Document::~Document() {
+    // Leaving in an orderly way: whatever was unsaved was let go on purpose.
+    for (const Tab &tab : m_tabs)
+        QFile::remove(recoveryFile(tab.id));
+}
+
+void Document::keepRecovery() {
+    for (int i = 0; i < m_tabs.size(); ++i) {
+        const bool front = i == m_current;
+        const Diagram &diagram = front ? m_diagram : m_tabs[i].diagram;
+        const QString file = recoveryFile(m_tabs[i].id);
+        if (!(front ? m_dirty : m_tabs[i].dirty)) {
+            QFile::remove(file);
+            continue;
+        }
+        // The diagram in front changes; the parked ones were written when
+        // they were parked and are the same still.
+        if (!front && QFile::exists(file))
+            continue;
+        QJsonObject json = diagram.toJson();
+        const QString path = front ? m_path : m_tabs[i].path;
+        json["recovery"] = QJsonObject{{"path", path}, {"title", titleOf(diagram, path)},
+                                       {"when", QDateTime::currentDateTime().toString(Qt::ISODate)}};
+        QDir().mkpath(recoveryFolder());
+        QSaveFile out(file);
+        if (out.open(QIODevice::WriteOnly)) {
+            out.write(QJsonDocument(json).toJson(QJsonDocument::Compact));
+            out.commit();
+        }
+    }
+}
+
+QVariantList Document::recoverable() const {
+    QVariantList found;
+    const QDir folder(recoveryFolder());
+    for (const QFileInfo &info : folder.entryInfoList({"*.swim"}, QDir::Files, QDir::Time)) {
+        // A file of a Swimlane that is still running is not ours to offer.
+        const QString pid = info.baseName().section('-', 0, 0);
+        if (pid == QString::number(QCoreApplication::applicationPid()) || QFileInfo::exists("/proc/" + pid))
+            continue;
+        QFile file(info.absoluteFilePath());
+        if (!file.open(QIODevice::ReadOnly))
+            continue;
+        const QJsonObject meta = QJsonDocument::fromJson(file.readAll()).object().value("recovery").toObject();
+        found << QVariantMap{{"id", info.absoluteFilePath()}, {"title", meta.value("title").toString()},
+                             {"path", meta.value("path").toString()},
+                             {"when", QLocale().toString(info.lastModified(), QLocale::ShortFormat)}};
+    }
+    return found;
+}
+
+bool Document::recover(const QString &id) {
+    QFile file(id);
+    if (!id.startsWith(recoveryFolder() + "/") || !file.open(QIODevice::ReadOnly))
+        return false;
+    const QJsonObject json = QJsonDocument::fromJson(file.readAll()).object();
+    if (json.value("format") != "swimlane")
+        return false;
+    if (!(m_diagram.nodes.isEmpty() && m_path.isEmpty() && !m_dirty)) {
+        emit aboutToSwitch(m_tabs[m_current].id);
+        park();
+        m_tabs.insert(m_current + 1, Tab{m_nextTab++});
+        m_current += 1;
+    }
+    m_diagram = Diagram::fromJson(json);
+    m_path = json.value("recovery").toObject().value("path").toString();
+    m_undo.clear();
+    m_redo.clear();
+    m_selection.clear();
+    // Still unsaved: the file on disk, if any, is older than this.
+    m_dirty = true;
+    ++m_revision;
+    file.close();
+    QFile::remove(id);
+    emit changed();
+    emit selectionChanged();
+    emit loaded();
+    emit versionsChanged();
+    return true;
+}
+
+void Document::discardRecovery(const QString &id) {
+    if (id.startsWith(recoveryFolder() + "/"))
+        QFile::remove(id);
 }
 
 void Document::followPalette() {
@@ -60,10 +166,135 @@ void Document::followPalette() {
     emit changed();
 }
 
-QString Document::title() const {
-    if (!m_diagram.name.isEmpty())
-        return m_diagram.name;
-    return m_path.isEmpty() ? tr("Untitled") : QFileInfo(m_path).completeBaseName();
+QString Document::titleOf(const Diagram &diagram, const QString &path) {
+    if (!diagram.name.isEmpty())
+        return diagram.name;
+    return path.isEmpty() ? tr("Untitled") : QFileInfo(path).completeBaseName();
+}
+
+QString Document::title() const { return titleOf(m_diagram, m_path); }
+
+// The diagram in front lives in the members; the others wait in m_tabs.
+void Document::park() {
+    Tab &tab = m_tabs[m_current];
+    tab.diagram = m_diagram;
+    tab.path = m_path;
+    tab.dirty = m_dirty;
+    tab.undo = m_undo;
+    tab.redo = m_redo;
+    tab.selection = m_selection;
+}
+
+void Document::unpark(int index) {
+    m_current = index;
+    const Tab &tab = m_tabs[index];
+    m_diagram = tab.diagram;
+    m_path = tab.path;
+    m_dirty = tab.dirty;
+    m_undo = tab.undo;
+    m_redo = tab.redo;
+    m_selection = tab.selection;
+    ++m_revision;
+}
+
+QVariantList Document::tabs() const {
+    QVariantList list;
+    for (int i = 0; i < m_tabs.size(); ++i) {
+        const bool front = i == m_current;
+        const Tab &tab = m_tabs[i];
+        list << QVariantMap{{"id", tab.id}, {"title", front ? title() : titleOf(tab.diagram, tab.path)},
+                            {"path", front ? m_path : tab.path}, {"dirty", front ? m_dirty : tab.dirty}, {"current", front}};
+    }
+    return list;
+}
+
+bool Document::anyDirty() const { return firstDirtyTab() >= 0; }
+
+int Document::firstDirtyTab() const {
+    if (m_dirty)
+        return m_current;
+    for (int i = 0; i < m_tabs.size(); ++i)
+        if (i != m_current && m_tabs[i].dirty)
+            return i;
+    return -1;
+}
+
+void Document::forgetChanges() {
+    if (!m_dirty)
+        return;
+    m_dirty = false;
+    emit changed();
+}
+
+void Document::switchTab(int index) {
+    if (index < 0 || index >= m_tabs.size() || index == m_current)
+        return;
+    emit aboutToSwitch(m_tabs[m_current].id);
+    park();
+    unpark(index);
+    followPalette();
+    emit changed();
+    emit selectionChanged();
+    emit versionsChanged();
+    emit switched(m_tabs[m_current].id);
+}
+
+void Document::newTab() {
+    // An untouched empty diagram is as good as a new one.
+    if (m_diagram.nodes.isEmpty() && m_path.isEmpty() && !m_dirty)
+        return;
+    emit aboutToSwitch(m_tabs[m_current].id);
+    park();
+    m_tabs.insert(m_current + 1, Tab{m_nextTab++});
+    m_current += 1;
+    newDiagram();
+}
+
+bool Document::openInTab(const QString &path) {
+    const QString absolute = QFileInfo(path).absoluteFilePath();
+    for (int i = 0; i < m_tabs.size(); ++i)
+        if ((i == m_current ? m_path : m_tabs[i].path) == absolute) {
+            switchTab(i);
+            return true;
+        }
+    if (m_diagram.nodes.isEmpty() && m_path.isEmpty() && !m_dirty)
+        return open(path);
+    Diagram probe;
+    QString error;
+    if (!Files::load(path, probe, &error)) {
+        say(error);
+        return false;
+    }
+    emit aboutToSwitch(m_tabs[m_current].id);
+    park();
+    m_tabs.insert(m_current + 1, Tab{m_nextTab++});
+    m_current += 1;
+    return open(path);
+}
+
+void Document::closeTab(int index) {
+    if (index < 0 || index >= m_tabs.size())
+        return;
+    const int closedId = m_tabs[index].id;
+    QFile::remove(recoveryFile(closedId));
+    if (m_tabs.size() == 1) {
+        newDiagram();
+        return;
+    }
+    if (index == m_current) {
+        m_tabs.removeAt(index);
+        unpark(std::min(index, int(m_tabs.size()) - 1));
+        emit tabClosed(closedId);
+        emit changed();
+        emit selectionChanged();
+        emit versionsChanged();
+        emit switched(m_tabs[m_current].id);
+    } else {
+        m_tabs.removeAt(index);
+        if (index < m_current) --m_current;
+        emit tabClosed(closedId);
+        emit tabsChanged();
+    }
 }
 
 void Document::say(const QString &message) {
@@ -169,7 +400,7 @@ bool Document::open(const QString &path) {
 }
 
 bool Document::openUrl(const QUrl &url) {
-    return open(url.isLocalFile() ? url.toLocalFile() : url.toString());
+    return openInTab(url.isLocalFile() ? url.toLocalFile() : url.toString());
 }
 
 void Document::newDiagram() {

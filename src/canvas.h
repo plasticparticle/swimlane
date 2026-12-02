@@ -113,6 +113,7 @@ private:
     QRectF m_resizeStart;
     QString m_hover, m_connectFrom, m_pressHit;
     bool m_toggle = false;
+    QHash<int, QPair<double, QPointF>> m_views;
     QString m_search;
     mutable QStringList m_hits;
     mutable int m_hitRevision = -1;

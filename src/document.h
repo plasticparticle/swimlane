@@ -26,10 +26,22 @@ class Document : public QObject {
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)
     Q_PROPERTY(QVariantList versions READ versions NOTIFY versionsChanged)
     Q_PROPERTY(QVariantList colors READ colors NOTIFY changed)
+    Q_PROPERTY(QVariantList tabs READ tabs NOTIFY tabsChanged)
+    Q_PROPERTY(int currentTab READ currentTab NOTIFY tabsChanged)
+    Q_PROPERTY(bool anyDirty READ anyDirty NOTIFY tabsChanged)
     Q_PROPERTY(QStringList knownLabels READ knownLabels NOTIFY changed)
 
 public:
     explicit Document(QObject *parent = nullptr);
+    ~Document() override;
+
+    // Unsaved diagrams are written to a recovery folder every few seconds.
+    // A normal exit clears them; after a crash the next start finds them.
+    Q_INVOKABLE void keepRecovery();
+    // What an earlier Swimlane left behind: {id, title, path, when}.
+    Q_INVOKABLE QVariantList recoverable() const;
+    Q_INVOKABLE bool recover(const QString &id);
+    Q_INVOKABLE void discardRecovery(const QString &id);
 
     const Diagram &diagram() const { return m_diagram; }
     QString title() const;
@@ -51,6 +63,21 @@ public:
     Q_INVOKABLE void refreshVersions() { emit versionsChanged(); }
     // Called when a project is opened or closed around the open diagram.
     void projectChanged();
+
+    // Several diagrams can be open at once, one of them in front. The
+    // others keep their state, undo history included.
+    QVariantList tabs() const;
+    int currentTab() const { return m_current; }
+    int currentTabId() const { return m_tabs.value(m_current).id; }
+    bool anyDirty() const;
+    Q_INVOKABLE int firstDirtyTab() const;
+    // Opens the file beside what is open; a file that is open already
+    // comes to the front instead.
+    Q_INVOKABLE bool openInTab(const QString &path);
+    Q_INVOKABLE void newTab();
+    Q_INVOKABLE void switchTab(int index);
+    Q_INVOKABLE void closeTab(int index);
+    Q_INVOKABLE void forgetChanges();
 
     Q_INVOKABLE bool open(const QString &path);
     Q_INVOKABLE bool openUrl(const QUrl &url);
@@ -138,9 +165,27 @@ signals:
     void selectedChanged();
     void messageChanged();
     void versionsChanged();
+    void tabsChanged();
+    void aboutToSwitch(int tabId);
+    void switched(int tabId);
+    void tabClosed(int tabId);
     void loaded();
 
 private:
+    struct Tab {
+        int id = 0;
+        Diagram diagram;
+        QString path;
+        bool dirty = false;
+        QVector<Diagram> undo, redo;
+        QStringList selection;
+    };
+    void park();
+    void unpark(int index);
+    static QString titleOf(const Diagram &diagram, const QString &path);
+    QVector<Tab> m_tabs;
+    int m_current = 0, m_nextTab = 1;
+
     void push();
     void sharePalette();
     void followPalette();

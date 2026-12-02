@@ -1094,6 +1094,80 @@ private slots:
         QCOMPARE(d.node("PI_inspect")->rect, inner.translated(20, 10));
     }
 
+    void severalDiagramsStayOpenSideBySide()
+    {
+        QTemporaryDir dir;
+        write(dir.path() + "/a.bpmn", kBare);
+        write(dir.path() + "/b.bpmn", kBare);
+        Document doc;
+        QVERIFY(doc.openInTab(dir.path() + "/a.bpmn"));
+        QCOMPARE(doc.tabs().size(), 1);
+        const QString added = doc.addNode("bpmn:task", 900, 900);
+        QVERIFY(doc.dirty());
+        QVERIFY(doc.openInTab(dir.path() + "/b.bpmn"));
+        QCOMPARE(doc.tabs().size(), 2);
+        QCOMPARE(doc.currentTab(), 1);
+        QVERIFY(!doc.dirty());
+        QVERIFY(doc.anyDirty());
+        QCOMPARE(doc.firstDirtyTab(), 0);
+        QVERIFY(!doc.diagram().contains(added));
+        // Back in the first one, the change and its undo are still there.
+        doc.switchTab(0);
+        QVERIFY(doc.diagram().contains(added));
+        QVERIFY(doc.canUndo());
+        doc.undo();
+        QVERIFY(!doc.diagram().contains(added));
+        // A file that is open comes to the front rather than opening twice.
+        QVERIFY(doc.openInTab(dir.path() + "/b.bpmn"));
+        QCOMPARE(doc.tabs().size(), 2);
+        QCOMPARE(doc.currentTab(), 1);
+        doc.newTab();
+        QCOMPARE(doc.tabs().size(), 3);
+        doc.newTab();
+        QCOMPARE(doc.tabs().size(), 3);
+        doc.closeTab(0);
+        QCOMPARE(doc.tabs().size(), 2);
+        QCOMPARE(doc.currentTab(), 1);
+        doc.closeTab(1);
+        QCOMPARE(doc.filePath(), dir.path() + "/b.bpmn");
+        doc.closeTab(0);
+        QCOMPARE(doc.tabs().size(), 1);
+        QVERIFY(doc.empty());
+    }
+
+    void unsavedWorkComesBackAfterACrash()
+    {
+        QTemporaryDir dir;
+        write(dir.path() + "/a.bpmn", kBare);
+        const QString folder = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/recovery";
+        QDir(folder).removeRecursively();
+        QString added;
+        {
+            Document doc;
+            QVERIFY(doc.open(dir.path() + "/a.bpmn"));
+            doc.keepRecovery();
+            QVERIFY(QDir(folder).entryList({"*.swim"}).isEmpty());
+            added = doc.addNode("bpmn:task", 700, 700);
+            doc.keepRecovery();
+            const QStringList files = QDir(folder).entryList({"*.swim"});
+            QCOMPARE(files.size(), 1);
+            // This Swimlane is alive, so it is not offered its own copy.
+            QVERIFY(doc.recoverable().isEmpty());
+            // As if it had died: the copy stays, under a process that is gone.
+            QVERIFY(QFile::copy(folder + "/" + files.first(), folder + "/999999999-1.swim"));
+        }
+        // An orderly exit removed its own copy; the orphan is still there.
+        QCOMPARE(QDir(folder).entryList({"*.swim"}), QStringList({"999999999-1.swim"}));
+        Document next;
+        const QVariantList found = next.recoverable();
+        QCOMPARE(found.size(), 1);
+        QVERIFY(next.recover(found.first().toMap().value("id").toString()));
+        QVERIFY(next.diagram().contains(added));
+        QVERIFY(next.dirty());
+        QCOMPARE(next.filePath(), dir.path() + "/a.bpmn");
+        QVERIFY(next.recoverable().isEmpty());
+    }
+
     void themeFallsBack()
     {
         QTemporaryDir dir;

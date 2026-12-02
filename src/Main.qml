@@ -34,8 +34,10 @@ ApplicationWindow {
     property int scatter: 0
     property string dragType: ""
 
+    // Opening and creating never throw work away: they add a tab. Only
+    // closing a tab or the window can, so those two ask first.
     function guard(action) {
-        if (doc.dirty) {
+        if (action === "closeTab" && doc.dirty) {
             pendingAction = action
             discardDialog.open()
         } else {
@@ -43,10 +45,25 @@ ApplicationWindow {
         }
     }
     function run(action) {
-        if (action === "quit") { closing = true; Qt.quit() }
+        if (action === "quit") {
+            const unsaved = doc.firstDirtyTab()
+            if (unsaved >= 0) {
+                doc.switchTab(unsaved)
+                pendingAction = "quit"
+                discardDialog.open()
+            } else {
+                closing = true
+                Qt.quit()
+            }
+        }
+        else if (action === "closeTab") doc.closeTab(doc.currentTab)
         else if (action === "open") files.pickOpen(qsTr("Open diagram"))
-        else if (action === "new") doc.newDiagram()
-        else if (action === "openFile") doc.open(pendingPath)
+        else if (action === "new") doc.newTab()
+        else if (action === "openFile") doc.openInTab(pendingPath)
+    }
+    function closeTab(index) {
+        if (index !== doc.currentTab) doc.switchTab(index)
+        guard("closeTab")
     }
     // The save dialog asks for the name and the place; the result becomes
     // the project's folder.
@@ -142,7 +159,7 @@ ApplicationWindow {
     onActiveChanged: if (active && project.open) project.refresh()
 
     onClosing: (close) => {
-        if (doc.dirty && !closing) {
+        if (doc.anyDirty && !closing) {
             close.accepted = false
             guard("quit")
         }
@@ -150,7 +167,7 @@ ApplicationWindow {
 
     Connections {
         target: files
-        function onOpenPicked(path) { doc.open(path) }
+        function onOpenPicked(path) { doc.openInTab(path) }
         function onSavePicked(path, purpose) {
             if (purpose === "export") doc.exportTo(path, win.exportDark)
             else if (purpose === "project") project.create(path)
@@ -206,6 +223,9 @@ ApplicationWindow {
         onActivated: { if (win.sideVisible && win.sideTab === 0) win.sideVisible = false; else { win.sideVisible = true; win.sideTab = 0 } }
     }
     Shortcut { sequence: "Ctrl+K"; context: Qt.ApplicationShortcut; onActivated: win.showChat() }
+    Shortcut { sequence: "Ctrl+W"; context: Qt.ApplicationShortcut; onActivated: win.guard("closeTab") }
+    Shortcut { sequences: ["Ctrl+Tab", "Ctrl+PgDown"]; context: Qt.ApplicationShortcut; onActivated: doc.switchTab((doc.currentTab + 1) % doc.tabs.length) }
+    Shortcut { sequences: ["Ctrl+Shift+Tab", "Ctrl+PgUp"]; context: Qt.ApplicationShortcut; onActivated: doc.switchTab((doc.currentTab + doc.tabs.length - 1) % doc.tabs.length) }
     Shortcut { sequences: [StandardKey.Find, "/"]; context: Qt.ApplicationShortcut; onActivated: win.openSearch() }
     Shortcut {
         sequence: "Escape"; context: Qt.ApplicationShortcut
@@ -569,6 +589,62 @@ ApplicationWindow {
                         }
                     }
 
+                    // The open diagrams, once there is more than one.
+                    Rectangle {
+                        id: tabStrip
+                        visible: doc.tabs.length > 1
+                        z: 4
+                        width: parent.width
+                        height: 34
+                        color: ui.panel
+                        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: ui.border }
+                        ListView {
+                            anchors.fill: parent
+                            anchors.leftMargin: 6
+                            orientation: ListView.Horizontal
+                            spacing: 2
+                            clip: true
+                            model: doc.tabs
+                            currentIndex: doc.currentTab
+                            delegate: Rectangle {
+                                id: tab
+                                required property var modelData
+                                required property int index
+                                width: Math.min(220, tabTitle.implicitWidth + 54)
+                                height: 28
+                                y: 3
+                                radius: Math.min(4, theme.radius)
+                                color: modelData.current ? Qt.alpha(theme.accent, 0.18) : tabArea.containsMouse ? ui.hover : "transparent"
+                                MouseArea {
+                                    id: tabArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                                    onClicked: (mouse) => mouse.button === Qt.MiddleButton ? win.closeTab(tab.index) : doc.switchTab(tab.index)
+                                }
+                                Text {
+                                    id: tabTitle
+                                    x: 10
+                                    width: parent.width - 40
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: (tab.modelData.dirty ? "● " : "") + tab.modelData.title
+                                    color: tab.modelData.current ? ui.accentText : ui.soft
+                                    font.pixelSize: 13
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 9
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "✕"
+                                    color: tabClose.containsMouse ? ui.text : ui.muted
+                                    font.pixelSize: 10
+                                    MouseArea { id: tabClose; anchors.fill: parent; anchors.margins: -6; hoverEnabled: true; onClicked: win.closeTab(tab.index) }
+                                }
+                            }
+                        }
+                    }
+
                     // Search: the hits stay bright, the rest of the diagram
                     // steps back. Enter walks through the hits.
                     Rectangle {
@@ -578,6 +654,7 @@ ApplicationWindow {
                         anchors.top: parent.top
                         anchors.right: parent.right
                         anchors.margins: 12
+                        anchors.topMargin: tabStrip.visible ? 46 : 12
                         width: Math.min(540, canvasArea.width - 24)
                         height: 44
                         radius: Math.min(6, theme.radius + 2)
@@ -905,6 +982,53 @@ ApplicationWindow {
         }
     }
 
+    // After a crash: what was not saved is offered again.
+    Dialog {
+        id: recoveryDialog
+        property var found: []
+        anchors.centerIn: parent
+        modal: true
+        width: 460
+        title: qsTr("Unsaved work found")
+        Material.roundedScale: theme.radius
+        Column {
+            width: recoveryDialog.availableWidth
+            spacing: 8
+            Text {
+                width: parent.width
+                text: qsTr("Swimlane ended last time while %n diagram(s) had changes that were not saved:", "", recoveryDialog.found.length)
+                color: ui.soft
+                font.pixelSize: 14
+                wrapMode: Text.Wrap
+            }
+            Repeater {
+                model: recoveryDialog.found.slice(0, 6)
+                Text {
+                    required property var modelData
+                    width: parent.width
+                    text: "•  " + modelData.title + "  ·  " + modelData.when
+                    color: ui.text
+                    font.pixelSize: 13
+                    elide: Text.ElideRight
+                }
+            }
+        }
+        footer: DialogButtonBox {
+            Button { text: qsTr("Restore"); highlighted: true; flat: true; DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
+            Button { text: qsTr("Discard"); flat: true; DialogButtonBox.buttonRole: DialogButtonBox.DestructiveRole }
+            onAccepted: { for (const item of recoveryDialog.found) doc.recover(item.id); recoveryDialog.close() }
+            onDiscarded: { for (const item of recoveryDialog.found) doc.discardRecovery(item.id); recoveryDialog.close() }
+        }
+    }
+    Timer {
+        interval: 400
+        running: true
+        onTriggered: {
+            recoveryDialog.found = doc.recoverable()
+            if (recoveryDialog.found.length > 0) recoveryDialog.open()
+        }
+    }
+
     TableEditor { id: tableEditor; objectName: "tableEditor" }
 
     Dialog {
@@ -939,6 +1063,7 @@ ApplicationWindow {
             }
             onDiscarded: {
                 discardDialog.close()
+                doc.forgetChanges()
                 const a = win.pendingAction
                 win.pendingAction = ""
                 win.run(a)

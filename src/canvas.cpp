@@ -43,6 +43,22 @@ void Canvas::setDocument(Document *document) {
         connect(m_doc, &Document::changed, this, [this] { if (!m_search.isEmpty()) emit hitsChanged(); });
         connect(m_doc, &Document::selectionChanged, this, &Canvas::refresh);
         connect(m_doc, &Document::loaded, this, [this] { m_openAtStart = true; fit(); });
+        // Each open diagram keeps its own view.
+        connect(m_doc, &Document::aboutToSwitch, this, [this](int tab) { m_views[tab] = {m_zoom, m_offset}; });
+        connect(m_doc, &Document::tabClosed, this, [this](int tab) { m_views.remove(tab); });
+        connect(m_doc, &Document::switched, this, [this](int tab) {
+            m_hover.clear();
+            m_labelRevision = m_hitRevision = -1;
+            if (m_views.contains(tab)) {
+                m_zoom = m_views[tab].first;
+                m_offset = m_views[tab].second;
+                m_fitMode = 0;
+                emit viewChanged();
+                refresh();
+            } else {
+                fit();
+            }
+        });
     }
     emit documentChanged();
     fit();
