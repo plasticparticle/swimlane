@@ -121,6 +121,9 @@ private:
     int m_handle = -1;
     QRectF m_resizeStart;
     QString m_hover, m_connectFrom, m_pressHit;
+    // The decision whose rule count is under the pointer: its rules show.
+    QString m_peek;
+    QString tableMarkAt(const QPointF &scenePoint) const;
     bool m_toggle = false;
     QHash<int, QPair<double, QPointF>> m_views;
     QString m_search;

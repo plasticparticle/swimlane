@@ -262,10 +262,17 @@ lower right corner, and a double-click goes there:
 | Tab | Behind it | Double-click |
 | --- | --- | --- |
 | `DMN ↗`, `CMMN ↗`, `BPMN ↗` | a linked diagram | opens it in a tab |
-| `≡ 4 ↗` | a decision table with four rules | opens the table |
+| `≡ 4 ⌄` on the top middle | a decision table with four rules | opens the table editor |
 | `+3 ↗` | a sub-process with three steps folded away | opens it up |
 
 Such a shape is renamed with `F2`, since the double-click is taken.
+
+A decision's rule count does two more things. **Hover** it and the rules
+appear under the shape, at reading size whatever the zoom. **Click** it and
+the table unfolds inside the shape, right in the diagram; whatever stood in
+the way steps aside to the right or down. Click again to fold it back. The
+unfolded state is saved with the file, and shows in exports too, which is
+how you get a decision model that explains itself on one page.
 
 ## Documentation
 

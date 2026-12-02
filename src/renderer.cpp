@@ -572,13 +572,16 @@ Style recolored(const Style &base, const QColor &own) {
     return s;
 }
 
-// The mark for "there is more behind this": a small tab on the lower right
-// corner that names what a double click opens. `right` is where its right
-// edge meets the middle of the shape's lower border.
-void paintDrillMark(QPainter &p, const QPointF &right, const QString &label, const Style &s) {
-    const QFont f = font(9, true);
-    const double wide = QFontMetricsF(f).horizontalAdvance(label) + (label.isEmpty() ? 16 : 23), tall = 15;
-    const QRectF box(right.x() - wide, right.y() - tall / 2, wide, tall);
+// The mark for "there is more behind this": a small tab that names what a
+// click or double click opens. An arrow leads away from the diagram, a
+// chevron folds something open or shut in place.
+enum class Drill { Away, Open, Shut };
+
+double drillWidth(const QString &label) {
+    return QFontMetricsF(font(9, true)).horizontalAdvance(label) + (label.isEmpty() ? 16 : 23);
+}
+
+void paintDrillMark(QPainter &p, const QRectF &box, const QString &label, Drill kind, const Style &s) {
     // Bright accents (the default yellow) take dark writing.
     const double bright = 0.299 * s.accent.redF() + 0.587 * s.accent.greenF() + 0.114 * s.accent.blueF();
     const QColor ink = bright > 0.6 ? QColor("#1c1c1e") : QColor(Qt::white);
@@ -586,13 +589,17 @@ void paintDrillMark(QPainter &p, const QPointF &right, const QString &label, con
     p.setBrush(s.accent);
     p.drawRoundedRect(box, 3.5, 3.5);
     p.setPen(ink);
-    p.setFont(f);
+    p.setFont(font(9, true));
     p.drawText(box.adjusted(5, 0, -14, 0), Qt::AlignVCenter | Qt::AlignLeft, label);
-    // The arrow out of the corner, as on any link that leaves the page.
     const QPointF c(box.right() - 8, box.center().y());
     p.setPen(QPen(ink, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    p.drawLine(QPointF(c.x() - 3, c.y() + 3), QPointF(c.x() + 3, c.y() - 3));
-    p.drawPolyline(QPolygonF{QPointF(c.x() - 1, c.y() - 3), QPointF(c.x() + 3, c.y() - 3), QPointF(c.x() + 3, c.y() + 1)});
+    if (kind == Drill::Away) {
+        p.drawLine(QPointF(c.x() - 3, c.y() + 3), QPointF(c.x() + 3, c.y() - 3));
+        p.drawPolyline(QPolygonF{QPointF(c.x() - 1, c.y() - 3), QPointF(c.x() + 3, c.y() - 3), QPointF(c.x() + 3, c.y() + 1)});
+    } else {
+        const double tip = kind == Drill::Open ? 2 : -2;
+        p.drawPolyline(QPolygonF{QPointF(c.x() - 3.5, c.y() - tip), QPointF(c.x(), c.y() + tip), QPointF(c.x() + 3.5, c.y() - tip)});
+    }
 }
 
 // What the tab says: the notation behind a link, the number of rules in a
@@ -878,6 +885,13 @@ void paintNode(QPainter &p, const Diagram &d, const Node &n, const Style &base) 
                          : t == "dmn:businessKnowledgeModel" ? s.gateway : s.data;
         p.setPen(pen(col, 1.6));
         p.setBrush(tint(col));
+        if (t == "dmn:decision" && n.props.value("expanded").toBool() && n.props.contains("table")) {
+            // Unfolded: the name on top, the rules below it, all in the shape.
+            p.drawRect(r);
+            text(p, QRectF(r.left() + 8, r.top() + 12, r.width() - 16, 22), n.name, font(12, true), s.text);
+            paintTable(p, QPointF(r.left() + 8, r.top() + 40), n.props.value("table").toMap(), s);
+            return;
+        }
         if (t == "dmn:decision") {
             p.drawRect(r);
             // A small grid says: a decision table is stored here.
@@ -1096,10 +1110,13 @@ void paint(QPainter &p, const Diagram &d, const Style &s, const QSet<QString> *h
     for (const auto &n : d.nodes) {
         bool has = false;
         const QString label = n.hidden() ? QString() : drillLabel(d, n, &has);
-        if (has) {
-            dim(n.id);
-            paintDrillMark(p, linkMark(n), label, s);
-        }
+        if (!has)
+            continue;
+        dim(n.id);
+        const bool table = !tableMark(n).isEmpty();
+        const QPointF right = linkMark(n);
+        paintDrillMark(p, table ? tableMark(n) : QRectF(right.x() - drillWidth(label), right.y() - 7.5, drillWidth(label), 15), label,
+                       !table ? Drill::Away : n.props.value("expanded").toBool() ? Drill::Shut : Drill::Open, s);
     }
     for (const auto &e : d.edges) {
         const Node *src = d.node(e.source), *dst = d.node(e.target);
@@ -1117,6 +1134,115 @@ QPointF detailsMark(const Node &n) {
     if (Types::isContainer(n.type))
         return n.rect.topLeft() + QPointF(15, 14);
     return QPointF(n.rect.right() - 1, n.rect.top() + 1);
+}
+
+QRectF tableMark(const Node &n) {
+    if (n.type != "dmn:decision" || !n.props.contains("table") || !n.props.value("link").toString().isEmpty())
+        return {};
+    const double wide = drillWidth("≡ " + QString::number(n.props.value("table").toMap().value("rules").toList().size()));
+    return QRectF(n.rect.center().x() - wide / 2, n.rect.top() - 7.5, wide, 15);
+}
+
+namespace {
+
+// One line per rule: its number, then a cell for every input and output.
+struct Grid {
+    QVector<double> columns;
+    QStringList heads;
+    QVector<QStringList> rows;
+    int inputs = 0, more = 0;
+    double width = 0;
+};
+const double kRow = 20, kHead = 24;
+
+Grid gridOf(const QVariantMap &table) {
+    Grid g;
+    g.heads << table.value("hitPolicy").toString().left(1).toUpper();
+    for (const auto &v : table.value("inputs").toList()) g.heads << v.toMap().value("label").toString();
+    g.inputs = g.heads.size() - 1;
+    for (const auto &v : table.value("outputs").toList()) g.heads << v.toMap().value("label").toString();
+    const QVariantList rules = table.value("rules").toList();
+    // A very long table is cut; the editor shows all of it.
+    const int shown = std::min<int>(rules.size(), 40);
+    g.more = rules.size() - shown;
+    for (int i = 0; i < shown; ++i) {
+        QStringList row{QString::number(i + 1)};
+        for (const auto &cell : rules[i].toList()) row << (cell.toString().trimmed().isEmpty() ? QString("-") : cell.toString().simplified());
+        while (row.size() < g.heads.size()) row << "-";
+        g.rows << row;
+    }
+    const QFontMetricsF bold(font(10, true)), plain(font(10));
+    for (int c = 0; c < g.heads.size(); ++c) {
+        double wide = bold.horizontalAdvance(g.heads[c]);
+        for (const auto &row : g.rows) wide = std::max(wide, plain.horizontalAdvance(row.value(c)));
+        g.columns << (c == 0 ? std::max(22.0, wide + 10) : std::clamp(wide + 14, 46.0, 190.0));
+        g.width += g.columns.last();
+    }
+    return g;
+}
+
+}
+
+QSizeF tableSize(const QVariantMap &table) {
+    const Grid g = gridOf(table);
+    return QSizeF(g.width, kHead + (g.rows.size() + (g.more > 0 ? 1 : 0)) * kRow);
+}
+
+QSizeF expandedSize(const Node &n) {
+    const QSizeF table = tableSize(n.props.value("table").toMap());
+    const double name = QFontMetricsF(font(12, true)).horizontalAdvance(n.name) + 40;
+    return QSizeF(std::max({160.0, table.width() + 16, name}), table.height() + 50);
+}
+
+void paintTable(QPainter &p, const QPointF &at, const QVariantMap &table, const Style &s) {
+    const Grid g = gridOf(table);
+    const QSizeF size = tableSize(table);
+    const QRectF box(at, size);
+    const QColor line = mix(s.stroke, s.surface, 0.55);
+    auto wash = [&](const QColor &c) { return mix(s.surface, c, s.dark ? 0.26 : 0.16); };
+    p.setPen(Qt::NoPen);
+    p.setBrush(s.surface);
+    p.drawRect(box);
+    // Inputs and outputs are told apart by the colour of their heading.
+    double x = at.x();
+    for (int c = 0; c < g.columns.size(); ++c) {
+        p.setBrush(c == 0 ? wash(s.muted) : c <= g.inputs ? wash(s.intermediate) : wash(s.start));
+        p.drawRect(QRectF(x, at.y(), g.columns[c], kHead));
+        x += g.columns[c];
+    }
+    auto cell = [&](const QRectF &r, const QString &textIn, const QFont &f, const QColor &c, Qt::Alignment align) {
+        p.setFont(f);
+        p.setPen(c);
+        p.drawText(r.adjusted(6, 0, -6, 0), align | Qt::AlignVCenter, QFontMetricsF(f).elidedText(textIn, Qt::ElideRight, r.width() - 10));
+    };
+    x = at.x();
+    for (int c = 0; c < g.columns.size(); ++c) {
+        cell(QRectF(x, at.y(), g.columns[c], kHead), g.heads[c], font(10, true), s.text, c == 0 ? Qt::AlignHCenter : Qt::AlignLeft);
+        double y = at.y() + kHead;
+        for (const auto &row : g.rows) {
+            cell(QRectF(x, y, g.columns[c], kRow), row.value(c), font(10), c == 0 ? s.muted : s.text, c == 0 ? Qt::AlignHCenter : Qt::AlignLeft);
+            y += kRow;
+        }
+        x += g.columns[c];
+    }
+    if (g.more > 0)
+        cell(QRectF(at.x(), box.bottom() - kRow, size.width(), kRow), QString("+ %1").arg(g.more), font(10), s.muted, Qt::AlignHCenter);
+    p.setPen(QPen(line, 0.8));
+    p.setBrush(Qt::NoBrush);
+    for (double y = at.y() + kHead; y < box.bottom() - 1; y += kRow)
+        p.drawLine(QPointF(box.left(), y), QPointF(box.right(), y));
+    x = at.x();
+    for (int c = 0; c + 1 < g.columns.size(); ++c) {
+        x += g.columns[c];
+        p.drawLine(QPointF(x, box.top()), QPointF(x, box.bottom()));
+    }
+    p.setPen(QPen(mix(s.stroke, s.surface, 0.25), 1));
+    p.drawRect(box);
+    // The line between what goes in and what comes out is the heavy one.
+    x = at.x();
+    for (int c = 0; c <= g.inputs && c < g.columns.size(); ++c) x += g.columns[c];
+    if (g.inputs + 1 < g.columns.size())
+        p.drawLine(QPointF(x, box.top()), QPointF(x, box.bottom()));
 }
 
 QPointF linkMark(const Node &n) {

@@ -9,6 +9,10 @@ namespace Layout {
 // the flow in layers, long and backward edges in their own channels.
 void autoLayout(Diagram &diagram);
 // Orthogonal route between two placed nodes, for edges drawn or moved by hand.
+// Gives a shape another size, its top left corner staying where it is.
+// What it would then cover moves out of the way, to the right or down, and
+// the flows of everything that moved are drawn again.
+void resizeInPlace(Diagram &diagram, const QString &id, const QSizeF &size);
 void routeEdge(Diagram &diagram, Edge &edge);
 // Several at once, so they are also kept apart from each other.
 void routeEdges(Diagram &diagram, const QVector<int> &edges);

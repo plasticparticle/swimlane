@@ -606,6 +606,7 @@ QVariantMap Document::selected() const {
         info["marker"] = n->props.value("marker").toString();
         info["container"] = Types::isContainer(n->type) || Types::isFrame(n->type);
         info["isDecisionShape"] = n->type == "dmn:decision";
+        info["tableShown"] = n->props.value("expanded").toBool();
         if (n->props.contains("table")) info["table"] = n->props.value("table");
         info["ruleCount"] = int(n->props.value("table").toMap().value("rules").toList().size());
         info["isLane"] = n->type == "bpmn:lane";
@@ -921,8 +922,35 @@ void Document::setProp(const QString &id, const QString &key, const QVariant &gi
 
 void Document::setTable(const QString &id, const QVariantMap &table) {
     const Node *n = m_diagram.node(id);
-    if (n && n->type == "dmn:decision")
-        setProp(id, "table", table.isEmpty() ? QVariant() : QVariant(table));
+    if (!n || n->type != "dmn:decision")
+        return;
+    setProp(id, "table", table.isEmpty() ? QVariant() : QVariant(table));
+    // An unfolded decision grows and shrinks with its rules.
+    Node *now = m_diagram.node(id);
+    if (now && now->props.value("expanded").toBool()) {
+        if (table.isEmpty()) now->props.remove("expanded");
+        fitDecision(*now);
+        touch();
+    }
+}
+
+void Document::fitDecision(Node &n) {
+    const bool open = n.props.value("expanded").toBool() && n.props.contains("table");
+    const TypeInfo *usual = Types::info(n.type);
+    const QSizeF size = open ? Render::expandedSize(n) : QSizeF(usual ? usual->w : 160, usual ? usual->h : 70);
+    Layout::resizeInPlace(m_diagram, n.id, size);
+}
+
+void Document::showTable(const QString &id, bool shown) {
+    Node *n = m_diagram.node(id);
+    if (!n || n->type != "dmn:decision" || !n->props.contains("table") || n->props.value("expanded").toBool() == shown)
+        return;
+    push();
+    n = m_diagram.node(id);
+    if (shown) n->props["expanded"] = true;
+    else n->props.remove("expanded");
+    fitDecision(*n);
+    touch();
 }
 
 QString Document::addColor(const QString &name, const QString &color) {

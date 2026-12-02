@@ -1,4 +1,5 @@
 #include "ops.h"
+#include <cmath>
 
 #include <QCoreApplication>
 #include <QFile>
@@ -13,6 +14,7 @@
 #include "otherio.h"
 #include "history.h"
 #include "layout.h"
+#include "renderer.h"
 
 namespace {
 
@@ -194,6 +196,19 @@ Result apply(Diagram &d, const QJsonArray &ops) {
             if ((newEdges.contains(e.id) && e.points.size() < 2) || moved.contains(e.source) || moved.contains(e.target))
                 Layout::routeEdge(d, e);
     }
+    // A decision that shows its rules in the diagram is as big as they are.
+    QStringList fit;
+    for (auto &n : d.nodes) {
+        if (n.type != "dmn:decision" || !n.props.contains("expanded"))
+            continue;
+        if (!n.props.value("expanded").toBool() || !n.props.contains("table")) { n.props.remove("expanded"); continue; }
+        const QSizeF size = Render::expandedSize(n);
+        if (std::abs(n.rect.width() - std::ceil(size.width())) < 1 && std::abs(n.rect.height() - std::ceil(size.height())) < 1)
+            continue;
+        fit << n.id;
+    }
+    for (const QString &id : fit)
+        Layout::resizeInPlace(d, id, Render::expandedSize(*d.node(id)));
     // Last, once everything has its place.
     for (const QString &id : refold) {
         const Node *n = d.node(id);
@@ -276,7 +291,7 @@ QString spec() {
         "or produces, one field per line, e.g. \"orderId: string - the shop's order number\"); read them as part "
         "of the model. A dmn:decision takes \"table\": {\"hitPolicy\":\"FIRST\",\"inputs\":[{\"label\":\"Loyalty\",\"expression\":\"loyalty\"}],"
         "\"outputs\":[{\"label\":\"Discount\",\"name\":\"discount\"}],\"rules\":[[\"\\\"gold\\\"\",\"15\"]]} with one cell per input "
-        "and output in every rule, or \"expression\" for a literal expression. Every element and flow also takes \"labels\" (a list of short tags, "
+        "and output in every rule, or \"expression\" for a literal expression; \"expanded\":true shows the table inside the shape in the diagram. Every element and flow also takes \"labels\" (a list of short tags, "
         "e.g. [\"manual\",\"GDPR\"]) and \"color\" (the id or name of a colour in the palette, listed as \"colors\" "
         "with the diagram; null takes the colour off; a colour that is not in the palette has to be added first). "
         "Any element takes \"link\": the path of another file of the project it "

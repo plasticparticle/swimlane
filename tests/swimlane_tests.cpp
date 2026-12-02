@@ -855,6 +855,39 @@ private slots:
         QVERIFY(progress.count() > 0);
     }
 
+    void aDecisionCanShowItsRulesInTheDiagram()
+    {
+        QTemporaryDir dir;
+        QVERIFY(QFile::copy(QString(SRCDIR) + "/../examples/cover.dmn", dir.path() + "/cover.dmn"));
+        Document doc;
+        QVERIFY(doc.open(dir.path() + "/cover.dmn"));
+        QString id;
+        for (const auto &n : doc.diagram().nodes)
+            if (n.type == "dmn:decision") id = n.id;
+        const QRectF folded = doc.diagram().node(id)->rect;
+        // The count sits on the top middle of the shape.
+        QCOMPARE(Render::tableMark(*doc.diagram().node(id)).center().x(), folded.center().x());
+        QCOMPARE(Render::tableMark(*doc.diagram().node(id)).center().y(), folded.top());
+
+        doc.showTable(id, true);
+        const QRectF open = doc.diagram().node(id)->rect;
+        const QSizeF table = Render::tableSize(doc.diagram().node(id)->props.value("table").toMap());
+        QVERIFY(open.width() >= table.width() && open.height() > table.height());
+        QCOMPARE(open.topLeft(), folded.topLeft());
+        // Nothing ends up underneath it.
+        for (const auto &n : doc.diagram().nodes)
+            QVERIFY(n.id == id || !n.rect.intersects(open));
+        // It is still that way after saving and opening, and folds back.
+        QVERIFY(doc.save());
+        QVERIFY(doc.open(dir.path() + "/cover.dmn"));
+        QVERIFY(doc.diagram().node(id)->props.value("expanded").toBool());
+        QCOMPARE(doc.diagram().node(id)->rect.size(), open.size());
+        doc.showTable(id, false);
+        QCOMPARE(doc.diagram().node(id)->rect.size(), folded.size());
+        doc.undo();
+        QCOMPARE(doc.diagram().node(id)->rect.size(), open.size());
+    }
+
     void renamingAFileTakesItsTabAndVersionsAlong()
     {
         QTemporaryDir dir;

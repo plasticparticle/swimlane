@@ -321,6 +321,31 @@ double annotationHeight(const QString &text, double width) {
     return std::max(30.0, Render::measure(text, width - 16, 12).height() + 14);
 }
 
+void resizeInPlace(Diagram &d, const QString &id, const QSizeF &size) {
+    Node *n = d.node(id);
+    if (!n)
+        return;
+    const QRectF old = n->rect;
+    n->rect = QRectF(old.topLeft(), QSizeF(std::ceil(size.width()), std::ceil(size.height())));
+    QSet<QString> moved{id};
+    const QRectF claim = n->rect.adjusted(0, 0, 30, 30);
+    for (auto &other : d.nodes) {
+        if (other.id == id || other.hidden() || other.parent != n->parent || Types::isContainer(other.type) || !claim.intersects(other.rect))
+            continue;
+        // What stood beside it goes further right, what stood below, down.
+        const bool beside = other.rect.center().y() < old.bottom() && other.rect.left() >= old.center().x();
+        const QPointF by = beside ? QPointF(claim.right() - other.rect.left(), 0) : QPointF(0, claim.bottom() - other.rect.top());
+        const QPointF step(std::ceil(by.x() / 10) * 10, std::ceil(by.y() / 10) * 10);
+        other.rect.translate(step);
+        moved << other.id;
+        for (const QString &below : d.descendants(other.id))
+            if (Node *inner = d.node(below)) { inner->rect.translate(step); moved << below; }
+    }
+    for (auto &e : d.edges)
+        if (moved.contains(e.source) || moved.contains(e.target))
+            routeEdge(d, e);
+}
+
 void routeEdge(Diagram &d, Edge &e) {
     const qsizetype index = &e - d.edges.constData();
     if (index >= 0 && index < d.edges.size())

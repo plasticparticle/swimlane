@@ -36,6 +36,14 @@ QPointF detailsMark(const Node &node);
 QPointF detailsMark(const Edge &edge);
 // Where the mark for a link to another file sits.
 QPointF linkMark(const Node &node);
+// The tab on top of a decision that carries a table: its rule count, and a
+// click on it unfolds the table in the shape. Empty when there is none.
+QRectF tableMark(const Node &node);
+// A decision table drawn as a grid, the size that takes, and the size of a
+// decision that shows its table.
+QSizeF tableSize(const QVariantMap &table);
+QSizeF expandedSize(const Node &node);
+void paintTable(QPainter &painter, const QPointF &topLeft, const QVariantMap &table, const Style &style);
 QRectF edgeLabelRect(const Edge &edge);
 QHash<QString, QRectF> edgeLabels(const Diagram &diagram);
 // Everything the drawing touches, labels included.

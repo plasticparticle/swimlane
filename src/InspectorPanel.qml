@@ -489,6 +489,12 @@ Item {
                     text: root.sel.table ? qsTr("Show the %n rule(s)…", "", root.sel.ruleCount) : qsTr("Add a decision table…")
                     onClicked: root.openTable(root.sel.id)
                 }
+                BarButton {
+                    visible: !!root.sel.isDecisionShape && !!root.sel.table
+                    text: root.sel.tableShown ? qsTr("Fold the rules away") : qsTr("Show the rules in the diagram")
+                    tip: qsTr("The same as a click on the rule count on top of the decision")
+                    onClicked: doc.showTable(root.sel.id, !root.sel.tableShown)
+                }
                 Text {
                     visible: !!root.sel.isDecisionShape && !!root.sel.table
                     Layout.fillWidth: true

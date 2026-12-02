@@ -84,6 +84,7 @@ int readDrawing(const QDomElement &root, Diagram &d, const QString &shapeRef,
             if (!n || b.isNull()) continue;
             n->rect = QRectF(b.attribute("x").toDouble(), b.attribute("y").toDouble(), b.attribute("width").toDouble(),
                              b.attribute("height").toDouble());
+            if (el.attribute("swim:expanded") == "true") n->props["expanded"] = true;
             ++shapes;
         } else if (name.endsWith("Edge") && edges) {
             QVector<QPointF> pts;
@@ -243,6 +244,13 @@ QByteArray save(const Diagram &d, QString *error) {
     if (di.isEmpty()) { di = "dmndi"; rootAttrs << QVariant(QVariantList{"xmlns:dmndi", "https://www.omg.org/spec/DMN/20191111/DMNDI/"}); }
     if (dc.isEmpty()) { dc = "dc"; rootAttrs << QVariant(QVariantList{"xmlns:dc", "http://www.omg.org/spec/DMN/20180521/DC/"}); }
     if (ddi.isEmpty()) { ddi = "di"; rootAttrs << QVariant(QVariantList{"xmlns:di", "http://www.omg.org/spec/DMN/20180521/DI/"}); }
+    // A table shown in its shape is ours to remember, under our own name.
+    {
+        bool unfolded = false, declared = false;
+        for (const auto &n : d.nodes) unfolded |= n.props.value("expanded").toBool();
+        for (const auto &v : rootAttrs) declared |= v.toList().value(0).toString() == "xmlns:swim";
+        if (unfolded && !declared) rootAttrs << QVariant(QVariantList{"xmlns:swim", "https://swimlane.app/ns/1"});
+    }
     auto attrText = [](const QVariantMap &attrs) {
         QString text;
         for (auto it = attrs.begin(); it != attrs.end(); ++it)
@@ -364,7 +372,8 @@ QByteArray save(const Diagram &d, QString *error) {
     }
     out += "  <" + di + ":DMNDI>\n    <" + di + ":DMNDiagram id=\"DMNDiagram_1\">\n";
     for (const auto &n : d.nodes)
-        out += "      <" + di + ":DMNShape id=\"" + esc(n.id) + "_di\" dmnElementRef=\"" + esc(n.id) + "\">\n        <" + dc + ":Bounds x=\"" + num(n.rect.x())
+        out += "      <" + di + ":DMNShape id=\"" + esc(n.id) + "_di\" dmnElementRef=\"" + esc(n.id) + "\""
+             + (n.props.value("expanded").toBool() ? " swim:expanded=\"true\"" : "") + ">\n        <" + dc + ":Bounds x=\"" + num(n.rect.x())
              + "\" y=\"" + num(n.rect.y()) + "\" width=\"" + num(n.rect.width()) + "\" height=\"" + num(n.rect.height()) + "\" />\n      </" + di + ":DMNShape>\n";
     for (const auto &e : d.edges) {
         if (e.points.size() < 2) continue;

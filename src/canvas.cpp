@@ -437,6 +437,15 @@ void Canvas::mousePressEvent(QMouseEvent *event) {
     if (event->button() != Qt::LeftButton)
         return;
 
+    // The rule count on a decision folds its table open and shut.
+    if (const QString decision = tableMarkAt(m_pressScene); !decision.isEmpty()) {
+        m_peek.clear();
+        m_doc->setSelection({decision});
+        m_doc->showTable(decision, !m_doc->diagram().node(decision)->props.value("expanded").toBool());
+        refresh();
+        return;
+    }
+
     if (const int end = edgeEndAt(m_pressScene); end >= 0) {
         m_mode = Mode::EdgeEnd;
         m_doc->beginEdgeEnd(m_doc->selection().first(), end == 0);
@@ -585,6 +594,15 @@ void Canvas::hoverMoveEvent(QHoverEvent *event) {
     m_hovered = true;
     if (!m_doc) return;
     const QPointF p = scene(m_cursor);
+    const QString peek = m_connectFrom.isEmpty() ? tableMarkAt(p) : QString();
+    if (peek != m_peek) {
+        m_peek = peek;
+        update();
+    }
+    if (!peek.isEmpty()) {
+        setCursor(Qt::PointingHandCursor);
+        return;
+    }
     const QString now = m_connectFrom.isEmpty() ? hit(p) : nodeAt(p, true);
     const int handle = handleAt(p);
     const int segment = edgeEndAt(p) >= 0 ? -1 : segmentAt(p);
@@ -639,6 +657,7 @@ QVariantMap Canvas::hoverDetails() const {
 
 void Canvas::hoverLeaveEvent(QHoverEvent *) {
     m_hovered = false;
+    m_peek.clear();
     m_hover.clear();
     emit hoverChanged();
     update();
@@ -791,6 +810,38 @@ void Canvas::paint(QPainter *p) {
         p->drawRect(QRectF(m_pressScene, scene(m_cursor)).normalized());
     }
     p->restore();
+
+    // The rules of the decision under the pointer, at reading size whatever
+    // the zoom, and kept inside the view.
+    const Node *peeked = m_peek.isEmpty() ? nullptr : d.node(m_peek);
+    if (peeked && !peeked->props.value("expanded").toBool()) {
+        const QVariantMap table = peeked->props.value("table").toMap();
+        const QSizeF size = Render::tableSize(table);
+        const QRectF mark = Render::tableMark(*peeked);
+        // Under the shape, so its name stays readable above the rules.
+        const QPointF below(m_offset.x() + mark.center().x() * m_zoom, m_offset.y() + peeked->rect.bottom() * m_zoom + 14);
+        QPointF at(below.x() - size.width() / 2, below.y());
+        at.setX(std::max(8.0, std::min(at.x(), width() - size.width() - 8)));
+        if (at.y() + size.height() > height() - 8)
+            at.setY(std::max(8.0, m_offset.y() + mark.top() * m_zoom - 10 - size.height()));
+        p->setPen(QPen(style.accent, 1));
+        p->setBrush(style.surface);
+        p->drawRoundedRect(QRectF(at, size).adjusted(-6, -6, 6, 6), 4, 4);
+        Render::paintTable(*p, at, table, style);
+    }
+}
+
+QString Canvas::tableMarkAt(const QPointF &point) const {
+    if (!m_doc)
+        return {};
+    // A little slack around the tab; it is small at low zoom.
+    const double slack = std::max(3.0, 5 / m_zoom);
+    for (const auto &n : m_doc->diagram().nodes) {
+        const QRectF mark = n.hidden() ? QRectF() : Render::tableMark(n);
+        if (!mark.isEmpty() && mark.adjusted(-slack, -slack, slack, slack).contains(point))
+            return n.id;
+    }
+    return {};
 }
 
 void ShapeIcon::paint(QPainter *p) {

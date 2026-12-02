@@ -450,5 +450,8 @@
   "Reads %1": "Liest %1",
   "Looks for files named %1": "Sucht Dateien namens %1",
   "Searches the project for “%1”": "Durchsucht das Projekt nach „%1“",
-  "Uses %1": "Verwendet %1"
+  "Uses %1": "Verwendet %1",
+  "Fold the rules away": "Regeln einklappen",
+  "Show the rules in the diagram": "Regeln im Diagramm anzeigen",
+  "The same as a click on the rule count on top of the decision": "Dasselbe wie ein Klick auf die Regelanzahl oben an der Entscheidung"
 }

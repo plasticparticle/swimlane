@@ -109,6 +109,8 @@ public:
     Q_INVOKABLE void setDiagramName(const QString &name);
     // The decision table of a DMN decision: {hitPolicy, inputs, outputs, rules}.
     Q_INVOKABLE void setTable(const QString &id, const QVariantMap &table);
+    // Unfolds a decision's table inside its shape, or folds it away again.
+    Q_INVOKABLE void showTable(const QString &id, bool shown);
 
     // The palette of this diagram: {id, name, color}. Elements point at a
     // colour by id, so renaming or re-tinting one changes all that use it.
@@ -192,6 +194,7 @@ private:
         QVector<Diagram> undo, redo;
         QStringList selection;
     };
+    void fitDecision(Node &node);
     void park();
     void unpark(int index);
     static QString titleOf(const Diagram &diagram, const QString &path);
