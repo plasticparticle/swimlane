@@ -2,6 +2,7 @@
 
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QLoggingCategory>
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -24,6 +25,11 @@ int main(int argc, char *argv[]) {
     if (command)
         qputenv("QT_QPA_PLATFORM", "offscreen");
 
+    // Started from a terminal, the desktop portal already counts the app as
+    // part of that terminal and says so when Qt introduces it by its own
+    // name. Nothing depends on that introduction; file dialogs ask the
+    // portal directly.
+    QLoggingCategory::setFilterRules(QStringLiteral("qt.qpa.services.warning=false"));
     QGuiApplication app(argc, argv);
     app.setApplicationName("swimlane");
     app.setOrganizationName("swimlane");
