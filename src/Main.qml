@@ -12,7 +12,7 @@ ApplicationWindow {
     minimumWidth: 860
     minimumHeight: 560
     visible: true
-    title: (doc.dirty ? "● " : "") + doc.title + (project.open ? " · " + project.name : "") + " – Swimlane"
+    title: (doc.dirty ? "* " : "") + doc.title + (project.open ? " · " + project.name : "") + " – Swimlane"
     color: ui.window
 
     Material.theme: ui.light ? Material.Light : Material.Dark
@@ -275,7 +275,9 @@ ApplicationWindow {
                         visible: win.width >= 1200
                         Layout.leftMargin: 8
                         Layout.maximumWidth: 380
-                        text: doc.title
+                        // With a single diagram there is no tab to carry
+                        // the mark for unsaved changes.
+                        text: (doc.dirty ? "* " : "") + doc.title
                         color: ui.text
                         font.pixelSize: 14
                         font.bold: true
@@ -666,7 +668,7 @@ ApplicationWindow {
                                     x: 10
                                     width: parent.width - 40
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: (tab.modelData.dirty ? "● " : "") + tab.modelData.title
+                                    text: (tab.modelData.dirty ? "* " : "") + tab.modelData.title
                                     color: tab.modelData.current ? ui.accentText : ui.soft
                                     font.pixelSize: 13
                                     elide: Text.ElideRight
