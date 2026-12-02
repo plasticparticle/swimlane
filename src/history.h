@@ -15,7 +15,7 @@ QString folderFor(const QString &file);
 
 // Keeps the file as it is on disk right now, unless the newest copy is
 // already the same. Returns false when nothing was stored.
-bool keep(const QString &file);
+bool keep(const QString &file, int copies = 60);
 // Newest first: {"id": path of the copy, "when": local date and time}.
 QVariantList versions(const QString &file);
 

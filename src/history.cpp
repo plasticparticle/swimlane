@@ -41,7 +41,7 @@ QString folderFor(const QString &file) {
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/versions/" + key + "-" + QFileInfo(path).fileName();
 }
 
-bool keep(const QString &file) {
+bool keep(const QString &file, int limit) {
     const QByteArray now = contents(file);
     if (now.isEmpty())
         return false;
@@ -63,7 +63,7 @@ bool keep(const QString &file) {
     copy.close();
     // Old copies make room, oldest first.
     const QStringList all = copies(folder);
-    for (int i = kKept; i < all.size(); ++i)
+    for (int i = std::min(limit, kKept); i < all.size(); ++i)
         QFile::remove(folder + "/" + all[i]);
     return true;
 }

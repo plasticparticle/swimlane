@@ -74,6 +74,31 @@ bool usesSwim(const QVariantMap &props) {
     return props.contains("sticker") || props.contains("color") || !Types::labelsOf(props).isEmpty();
 }
 
+// A colour another BPMN tool gave an element (bpmn.io's attribute, or the
+// one from the BPMN-in-Color proposal) joins the palette, unless the
+// element already has a colour of Swimlane's own.
+void foreignColor(Diagram &d, const QDomElement &shape, QVariantMap &props) {
+    if (props.contains("color"))
+        return;
+    QString value = shape.attribute("bioc:stroke");
+    if (value.isEmpty()) value = shape.attribute("color:border-color");
+    if (!QColor::isValidColorName(value))
+        return;
+    const QString name = QColor(value).name();
+    QVariantList list = d.colors();
+    for (const auto &v : list)
+        if (QColor(v.toMap().value("color").toString()).name() == name) {
+            props["color"] = v.toMap().value("id");
+            d.setColors(list);
+            return;
+        }
+    QString id;
+    for (int i = 1; id.isEmpty() || !d.colorId(id).isEmpty(); ++i) id = QString("c%1").arg(i);
+    list << QVariantMap{{"id", id}, {"name", name}, {"color", name}, {"imported", true}};
+    d.setColors(list);
+    props["color"] = id;
+}
+
 QVariantMap rawEntry(const QDomElement &el) {
     return {{"n", local(el.tagName())}, {"x", rawXml(el)}};
 }
@@ -767,12 +792,14 @@ bool load(const QByteArray &xml, Diagram &diagram, QString *error) {
             }
             if (c.attribute("isHorizontal") == "false") node->props["horizontal"] = false;
             if (Types::isSubProcess(node->type) && c.attribute("isExpanded") != "true") node->props["collapsed"] = true;
+            foreignColor(d, c, node->props);
             placed.insert(ref);
             ++shapes;
         } else if (n == "BPMNEdge") {
             Edge *edge = d.edge(ref);
             if (!edge) continue;
             if (c.attribute("swim:route") == "manual") edge->props["route"] = "manual";
+            foreignColor(d, c, edge->props);
             for (bool source : {true, false}) {
                 const QString anchor = c.attribute(source ? "swim:sourceAnchor" : "swim:targetAnchor");
                 if (Router::sideFromName(anchor.section(':', 0, 0)) < 0) continue;

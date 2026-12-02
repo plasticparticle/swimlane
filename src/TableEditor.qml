@@ -55,11 +55,13 @@ Popup {
     function addRule() {
         const t = copy()
         t.rules.push(Array(t.inputs.length + t.outputs.length).fill(""))
+        if (t.ruleMeta) t.ruleMeta.push({})
         commit(t)
     }
     function removeRule(row) {
         const t = copy()
         t.rules.splice(row, 1)
+        if (t.ruleMeta) t.ruleMeta.splice(row, 1)
         commit(t)
     }
 

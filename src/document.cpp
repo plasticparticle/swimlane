@@ -483,10 +483,26 @@ bool Document::exportTo(const QString &path, bool dark) {
 QString Document::saveSuffix() const {
     if (!m_diagram.hasNonBpmn())
         return "bpmn";
-    bool decisions = !m_diagram.nodes.isEmpty();
-    for (const auto &n : m_diagram.nodes) decisions &= n.type.startsWith("dmn:");
-    for (const auto &e : m_diagram.edges) decisions &= e.type.startsWith("dmn:");
-    return decisions ? "dmn" : "swim";
+    // A diagram drawn in one notation only goes into that notation's file.
+    for (const QString &family : {QString("dmn"), QString("cmmn")}) {
+        bool pure = !m_diagram.nodes.isEmpty();
+        for (const auto &n : m_diagram.nodes) pure &= n.type.startsWith(family + ":");
+        for (const auto &e : m_diagram.edges) pure &= e.type.startsWith(family + ":");
+        if (family == "cmmn") {
+            bool hasCase = false;
+            for (const auto &n : m_diagram.nodes) hasCase |= n.type == "cmmn:casePlan";
+            pure &= hasCase;
+        }
+        if (pure) return family;
+    }
+    return "swim";
+}
+
+bool Document::canSaveInPlace() const {
+    const QString have = QFileInfo(m_path).suffix().toLower(), want = saveSuffix();
+    if (m_path.isEmpty())
+        return false;
+    return have == "swim" || have == want || (want == "bpmn" && (have == "bpmn2" || have == "xml"));
 }
 
 QString Document::notation() const {
@@ -496,13 +512,6 @@ QString Document::notation() const {
     for (auto it = count.begin(); it != count.end(); ++it)
         if (it.value() > count.value(best)) best = it.key();
     return best;
-}
-
-bool Document::canSaveInPlace() const {
-    const QString have = QFileInfo(m_path).suffix().toLower(), want = saveSuffix();
-    if (m_path.isEmpty() || have == "cmmn")
-        return false;
-    return have == "swim" || have == want || (want == "bpmn" && (have == "bpmn2" || have == "xml"));
 }
 
 QString Document::suggestedName(const QString &suffix) const {

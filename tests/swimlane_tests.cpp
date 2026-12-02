@@ -13,6 +13,7 @@
 #include "document.h"
 #include "layout.h"
 #include "history.h"
+#include "otherio.h"
 #include "ops.h"
 #include "project.h"
 #include "renderer.h"
@@ -1067,6 +1068,40 @@ private slots:
         QVERIFY(!again.canSaveInPlace());
     }
 
+    void aDmnFileFromAnotherToolKeepsWhatSwimlaneDoesNotModel()
+    {
+        QFile fixture(QFINDTESTDATA("fixtures/dish.dmn"));
+        QVERIFY(fixture.open(QIODevice::ReadOnly));
+        const QByteArray foreign = fixture.readAll();
+        Diagram d;
+        QString error;
+        QVERIFY2(Files::read(foreign, d, &error), qPrintable(error));
+        QCOMPARE(d.node("dish")->props.value("table").toMap().value("rules").toList().size(), 2);
+        // Delete the first rule, as the table editor would.
+        QVariantMap table = d.node("dish")->props.value("table").toMap();
+        QVariantList rules = table.value("rules").toList(), meta = table.value("ruleMeta").toList();
+        rules.removeFirst();
+        meta.removeFirst();
+        table["rules"] = rules;
+        table["ruleMeta"] = meta;
+        d.node("dish")->props["table"] = table;
+        const QByteArray out = DmnIO::save(d, &error);
+        QVERIFY2(!out.isEmpty(), qPrintable(error));
+        for (const char *kept : {"<dmn:definitions", "exporter=\"Other Tool\"", "dmn:itemDefinition", "camunda:versionTag", "camunda:historyTimeToLive=\"P30D\"",
+                                 "preferredOrientation=\"Rule-as-Row\"", "camunda:inputVariable=\"season\"", "expressionLanguage=\"feel\"",
+                                 "dmn:inputValues", "id=\"rule-summer\"", "20151101/dmn.xsd"})
+            QVERIFY2(out.contains(kept), kept);
+        QVERIFY(!out.contains("rule-winter") && !out.contains("Hearty food"));
+        // And it reads back the same.
+        Diagram again;
+        QVERIFY2(Files::read(out, again, &error), qPrintable(error));
+        QCOMPARE(again.node("dish")->props.value("table").toMap().value("rules").toList().size(), 1);
+        // A second trip neither grows nor shrinks it (spacing aside).
+        const QByteArray twice = DmnIO::save(again, &error);
+        QCOMPARE(twice.simplified().replace(" />", "/>").size(), out.simplified().replace(" />", "/>").size());
+        QCOMPARE(twice.count("camunda:versionTag"), out.count("camunda:versionTag"));
+    }
+
     void aCaseModelIsReadWithItsDrawing()
     {
         Document doc;
@@ -1082,9 +1117,25 @@ private slots:
         // The sentries become connectors.
         QCOMPARE(d.edges.size(), 2);
         QCOMPARE(d.edges.first().type, QString("cmmn:connector"));
-        // Read, not written: saving asks for Swimlane's own format.
-        QVERIFY(!doc.canSaveInPlace());
-        QCOMPARE(doc.saveSuffix(), QString("swim"));
+        QCOMPARE(doc.saveSuffix(), QString("cmmn"));
+        QVERIFY(doc.canSaveInPlace());
+        // Written and read again, it is the same case.
+        QTemporaryDir dir;
+        doc.rename("PI_inspect", "Look at the bike");
+        QVERIFY(doc.saveAs(dir.path() + "/out.cmmn"));
+        Document again;
+        QVERIFY(again.open(dir.path() + "/out.cmmn"));
+        QCOMPARE(again.diagram().nodes.size(), d.nodes.size());
+        QCOMPARE(again.diagram().edges.size(), 2);
+        QCOMPARE(again.diagram().node("PI_inspect")->name, QString("Look at the bike"));
+        QCOMPARE(again.diagram().node("PI_inspect")->parent, QString("PI_repair"));
+        QCOMPARE(again.diagram().node("PI_inspect")->rect, d.node("PI_inspect")->rect);
+        QCOMPARE(again.diagram().node("Entry_solved")->props.value("on").toString(), QString("PI_solved"));
+        QFile written(dir.path() + "/out.cmmn");
+        QVERIFY(written.open(QIODevice::ReadOnly));
+        const QByteArray xml = written.readAll();
+        QVERIFY(xml.contains("definitionRef=\"T_inspect\"") && xml.contains("sourceRef=\"PI_record\""));
+        QVERIFY(xml.contains("<cmmn:standardEvent>complete</cmmn:standardEvent>"));
         // What stands in a stage moves with it.
         const QRectF inner = d.node("PI_inspect")->rect;
         doc.setSelection({"PI_repair"});
@@ -1166,6 +1217,42 @@ private slots:
         QVERIFY(next.dirty());
         QCOMPARE(next.filePath(), dir.path() + "/a.bpmn");
         QVERIFY(next.recoverable().isEmpty());
+    }
+
+    void coloursFromOtherToolsJoinThePalette()
+    {
+        QFile example(QFINDTESTDATA("../examples/bike-order.bpmn"));
+        QVERIFY(example.open(QIODevice::ReadOnly));
+        QByteArray xml = example.readAll();
+        QVERIFY(xml.contains("<bpmndi:BPMNShape "));
+        const int at = xml.indexOf("<bpmndi:BPMNShape ");
+        xml.insert(at + int(strlen("<bpmndi:BPMNShape ")), "bioc:stroke=\"#831311\" bioc:fill=\"#ffcdd2\" ");
+        Diagram d;
+        QString error;
+        QVERIFY2(BpmnIO::load(xml, d, &error), qPrintable(error));
+        int coloured = 0;
+        for (const auto &n : d.nodes)
+            if (d.colorOf(n.props) == QColor("#831311")) ++coloured;
+        QCOMPARE(coloured, 1);
+        QCOMPARE(d.colors().size(), 8);
+        // In a project the colour joins the project's palette on opening.
+        QTemporaryDir dir;
+        write(dir.path() + "/x.bpmn", xml);
+        Project project(false);
+        QVERIFY(project.openFolder(dir.path()));
+        QVERIFY(Palette::write(dir.path(), QVariantList{QVariantMap{{"id", "c1"}, {"name", "Mine"}, {"color", "#123456"}}}));
+        Document doc;
+        QVERIFY(doc.open(dir.path() + "/x.bpmn"));
+        QCOMPARE(doc.colors().size(), 2);
+        QVariantList shared;
+        QVERIFY(Palette::read(dir.path(), &shared));
+        QCOMPARE(shared.size(), 2);
+        QVERIFY(!shared.last().toMap().contains("imported"));
+        int stillColoured = 0;
+        for (const auto &n : doc.diagram().nodes)
+            if (doc.diagram().colorOf(n.props) == QColor("#831311")) ++stillColoured;
+        QCOMPARE(stillColoured, 1);
+        project.close();
     }
 
     void themeFallsBack()

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<dmn:definitions xmlns:dmn="http://www.omg.org/spec/DMN/20151101/dmn.xsd" xmlns:camunda="http://camunda.org/schema/1.0/dmn" id="defs" name="Dish" namespace="http://example.org/dish" exporter="Other Tool">
+  <dmn:itemDefinition id="tSeason" name="tSeason"><dmn:typeRef>string</dmn:typeRef></dmn:itemDefinition>
+  <dmn:decision id="dish" name="Dish" camunda:historyTimeToLive="P30D">
+    <dmn:extensionElements><camunda:versionTag>7</camunda:versionTag></dmn:extensionElements>
+    <dmn:decisionTable id="table" hitPolicy="UNIQUE" preferredOrientation="Rule-as-Row">
+      <dmn:input id="in" label="Season" camunda:inputVariable="season">
+        <dmn:inputExpression id="inx" typeRef="string" expressionLanguage="feel"><dmn:text>season</dmn:text></dmn:inputExpression>
+        <dmn:inputValues id="vals"><dmn:text>"Winter","Summer"</dmn:text></dmn:inputValues>
+      </dmn:input>
+      <dmn:output id="out" label="Dish" name="dish" typeRef="string" />
+      <dmn:rule id="rule-winter">
+        <dmn:description>Hearty food</dmn:description>
+        <dmn:inputEntry id="e1"><dmn:text>"Winter"</dmn:text></dmn:inputEntry>
+        <dmn:outputEntry id="e2"><dmn:text>"Roastbeef"</dmn:text></dmn:outputEntry>
+      </dmn:rule>
+      <dmn:rule id="rule-summer">
+        <dmn:inputEntry id="e3"><dmn:text>"Summer"</dmn:text></dmn:inputEntry>
+        <dmn:outputEntry id="e4"><dmn:text>"Salad"</dmn:text></dmn:outputEntry>
+      </dmn:rule>
+    </dmn:decisionTable>
+  </dmn:decision>
+</dmn:definitions>

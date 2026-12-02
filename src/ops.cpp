@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QHash>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -322,9 +323,41 @@ bool load(const QString &path, Diagram &diagram, QString *error) {
     if (diagram.name.isEmpty())
         diagram.name = QFileInfo(path).completeBaseName();
     // In a project the project's palette counts, not the copy in the file.
-    QVariantList shared;
-    if (Palette::read(Palette::home(path), &shared))
+    // Colours that came in from another tool join it, though.
+    QVariantList shared, own = diagram.meta.value("colors").toList();
+    const bool project = Palette::read(Palette::home(path), &shared);
+    QHash<QString, QString> renamed;
+    for (auto &v : own) {
+        QVariantMap entry = v.toMap();
+        if (!entry.take("imported").toBool()) { v = entry; continue; }
+        v = entry;
+        if (!project) continue;
+        QString id;
+        for (const auto &s : shared)
+            if (QColor(s.toMap().value("color").toString()) == QColor(entry.value("color").toString()))
+                id = s.toMap().value("id").toString();
+        if (id.isEmpty()) {
+            id = entry.value("id").toString();
+            auto taken = [&](const QString &candidate) {
+                for (const auto &s : shared) if (s.toMap().value("id").toString() == candidate) return true;
+                return false;
+            };
+            for (int k = 1; taken(id); ++k) id = QString("c%1").arg(k);
+            QVariantMap added = entry;
+            added["id"] = id;
+            shared << added;
+        }
+        renamed[entry.value("id").toString()] = id;
+    }
+    if (project) {
+        for (auto &n : diagram.nodes)
+            if (renamed.contains(n.props.value("color").toString())) n.props["color"] = renamed.value(n.props.value("color").toString());
+        for (auto &e : diagram.edges)
+            if (renamed.contains(e.props.value("color").toString())) e.props["color"] = renamed.value(e.props.value("color").toString());
         diagram.setColors(shared);
+    } else if (diagram.meta.contains("colors")) {
+        diagram.setColors(own);
+    }
     Layout::finishImport(diagram);
     return true;
 }
@@ -339,8 +372,9 @@ bool save(const QString &path, const Diagram &diagram, QString *error) {
         if (data.isEmpty())
             return false;
     } else if (suffix == "cmmn") {
-        if (error) *error = QCoreApplication::translate("Files", "Swimlane reads CMMN files but does not write them. Save this diagram as a .swim file instead.");
-        return false;
+        data = CmmnIO::save(diagram, error);
+        if (data.isEmpty())
+            return false;
     } else {
         data = BpmnIO::save(diagram, error);
         if (data.isEmpty())

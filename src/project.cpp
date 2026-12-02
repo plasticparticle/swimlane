@@ -183,11 +183,13 @@ void Project::scan(const QString &dir, int depth) {
         const QString kind = kindOf(info.absoluteFilePath());
         m_entries.append({relative, kind, info.size()});
         // A note that changed since it was last seen gets a version copy.
-        if (isNote(info.absoluteFilePath()) && info.size() <= 512 * 1024) {
+        // Other files too, with fewer copies, as they tend to be larger.
+        const bool note = isNote(info.absoluteFilePath());
+        if (kind != "diagram" && info.size() > 0 && info.size() <= (note ? 512 * 1024 : 8 * 1024 * 1024)) {
             m_notes << info.absoluteFilePath();
             if (m_noteStamps.value(relative) != info.lastModified()) {
                 m_noteStamps[relative] = info.lastModified();
-                History::keep(info.absoluteFilePath());
+                History::keep(info.absoluteFilePath(), note ? 60 : 10);
             }
         }
         m_files << QVariantMap{{"path", relative}, {"name", info.fileName()}, {"kind", kind}, {"depth", depth},
@@ -324,11 +326,11 @@ QVariantList Project::versions(const QString &relative) const {
 bool Project::restoreVersion(const QString &relative, const QString &id) {
     const QString target = absolute(relative);
     QFile copy(id);
-    if (m_path.isEmpty() || !isNote(target) || !copy.open(QIODevice::ReadOnly))
+    if (m_path.isEmpty() || kindOf(target) == "diagram" || !copy.open(QIODevice::ReadOnly))
         return false;
     const QByteArray earlier = copy.readAll();
     // What is there now stays available as a version of its own.
-    History::keep(target);
+    History::keep(target, isNote(target) ? 60 : 10);
     QSaveFile out(target);
     if (!out.open(QIODevice::WriteOnly) || out.write(earlier) != earlier.size() || !out.commit()) {
         emit message(tr("Could not write %1.").arg(relative));
